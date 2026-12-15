@@ -1,0 +1,52 @@
+# jarvis-agent
+
+A personal agent on top of an Obsidian vault, built in the open, one milestone at a time.
+
+The agent runs on the fake vault in `demo_vault/`. My real vault is private and is never part of this repo.
+
+## Status
+
+Milestone 1 is in progress. The repo is scaffolded. The agent loop and the tools are not written yet.
+
+## Roadmap
+
+Each milestone ships on its own.
+
+1. **Vault agent in the terminal.** Three read-only tools on the demo vault: list notes, search notes, read note. The message history lives in my own code, and the model call sits behind one function so the provider can be swapped.
+2. **Write tool with approval.** The agent proposes a note change and waits for a yes. (Human in the loop.)
+3. **Memory.** Short term in the session, long term across sessions.
+4. **Automated evaluation.** A test set with known answers on the demo vault, scored by a script.
+5. **A second agent that checks the first one's work.** (Maker-checker.)
+6. **Norwegian voice in**, using my own speech model ([bilalgcm/nb-whisper-small-onnx](https://huggingface.co/bilalgcm/nb-whisper-small-onnx)).
+
+## Layout
+
+```
+jarvis/
+  chat.py          the agent loop (terminal)
+  tools.py         the tools the agent can call
+  instructions.md  the system prompt
+demo_vault/        fake notes the agent works on
+tests/             tests the tools have to pass
+```
+
+## Setup
+
+```
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Then fill in `.env` with your own values. `.env` is ignored by git.
+
+## Run the tests
+
+```
+pytest
+```
+
+## The demo vault
+
+`demo_vault/` holds the notes of Ingrid Solberg, a made-up landscape architect in Trondheim. Every person, date and number in it is invented. The notes link to each other with `[[links]]`, like a real Obsidian vault.
