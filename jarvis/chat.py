@@ -3,6 +3,7 @@
 The agent loop:
   1. Add the question to the history and send the whole history to the model.
   2. If the model asks for a tool, run the Python function and add the result to the history.
+     If the tool would change a note, show the change and wait for a yes first.
   3. Repeat until the model answers in text.
 
 The history is a plain Python list that lives in this file. The server keeps nothing for us:
@@ -21,7 +22,7 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from openai import OpenAI
 
-from jarvis.tools import TOOL_SCHEMAS, TOOLS
+from jarvis.tools import TOOL_SCHEMAS, TOOLS, WRITE_TOOLS, preview_change
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
@@ -64,14 +65,31 @@ def call_model(history):
     return {"text": response.output_text, "tool_calls": tool_calls, "items": list(response.output)}
 
 
-def run_tool(call):
-    """Run one tool call from the model and return the result as a JSON string."""
-    func = TOOLS.get(call["name"])
+def ask_user(preview):
+    """Show a proposed change in the terminal and return True only if the user types y or yes."""
+    print("\n  Jarvis wants to make this change:\n")
+    for line in preview.splitlines():
+        print(f"    {line}")
+    return input("\n  Apply it? [y/N] ").strip().lower() in {"y", "yes"}
+
+
+def run_tool(call, approve=ask_user):
+    """Run one tool call from the model and return the result as a JSON string.
+
+    A write tool only runs after approve(preview) returns True. A no goes back to the
+    model as the tool result, so it knows the change was not made.
+    """
+    name = call["name"]
+    func = TOOLS.get(name)
     try:
         args = json.loads(call["arguments"] or "{}")
-        print(f"  [tool] {call['name']}({', '.join(f'{k}={v!r}' for k, v in args.items())})")
+        shown = ", ".join(f"{k}={v!r}" if len(str(v)) <= 60 else f"{k}=..." for k, v in args.items())
+        print(f"  [tool] {name}({shown})")
         if func is None:
-            raise LookupError(f"Unknown tool {call['name']}")
+            raise LookupError(f"Unknown tool {name}")
+        if name in WRITE_TOOLS and not approve(preview_change(name, args)):
+            print("  [tool] declined by the user")
+            return json.dumps({"declined": "The user said no to this change. Nothing was written."})
         result = func(**args)
     except Exception as exc:  # the model should hear about failures, not crash the chat
         result = {"error": f"{type(exc).__name__}: {exc}"}
@@ -79,7 +97,7 @@ def run_tool(call):
     return json.dumps(result, ensure_ascii=False)
 
 
-def answer(history, question, model=None):
+def answer(history, question, model=None, approve=ask_user):
     """One user turn: may involve several tool rounds. Adds everything to history."""
     model = model or call_model
     history.append({"role": "user", "content": question})
@@ -90,7 +108,7 @@ def answer(history, question, model=None):
             return reply["text"]
         for call in reply["tool_calls"]:
             history.append(
-                {"type": "function_call_output", "call_id": call["call_id"], "output": run_tool(call)}
+                {"type": "function_call_output", "call_id": call["call_id"], "output": run_tool(call, approve)}
             )
     # Out of rounds. Say so in the history too, so the next question starts from a clean state.
     text = f"I stopped after {MAX_TOOL_ROUNDS} tool rounds without reaching an answer."
@@ -104,7 +122,7 @@ def main():
     if missing:
         sys.exit(f"Missing in .env: {', '.join(missing)}")
 
-    print("Jarvis. Ask about the notes in the demo vault. Type 'exit' to quit.\n")
+    print("Jarvis. Ask about the notes in the demo vault, or ask for a change. Type 'exit' to quit.\n")
     history = []  # the whole conversation: questions, tool calls, tool results, answers
     while True:
         try:

@@ -1,9 +1,14 @@
 """Tools the agent can call.
 
-Milestone 1 has three read-only tools: read_note, list_notes, search_notes.
+Read-only tools (milestone 1): read_note, list_notes, search_notes.
+Write tools (milestone 2): create_note, append_to_note, replace_in_note.
+
 TOOL_SCHEMAS describes them to the model, TOOLS maps each name to its function.
+WRITE_TOOLS names the ones that change the vault. The loop in chat.py asks the user
+for a yes before it runs any of those. There is no tool that deletes a note.
 """
 
+import difflib
 from pathlib import Path
 
 # The vault the agent works on. Always the demo vault in this repo.
@@ -60,6 +65,73 @@ def search_notes(query: str) -> list[dict]:
     return matches
 
 
+def plan_change(name: str, args: dict) -> tuple[Path, str, str]:
+    """Work out what a write tool would do, without doing it.
+
+    Returns (file, text before, text after). Raises an error if the change is not allowed.
+    Both the preview and the real write go through here, so what the user says yes to
+    is exactly what gets written.
+    """
+    path = args["path"]
+    full = _inside_vault(path)
+    if full.suffix != ".md":
+        raise ValueError(f"A note path must end in .md: {path!r}")
+
+    if name == "create_note":
+        if full.exists():
+            raise FileExistsError(f"The note already exists: {path!r}")
+        return full, "", args["content"].rstrip("\n") + "\n"
+
+    if not full.is_file():
+        raise FileNotFoundError(f"No such note: {path!r}")
+    before = full.read_text(encoding="utf-8")
+
+    if name == "append_to_note":
+        gap = "" if before.endswith("\n") or not before else "\n"
+        return full, before, before + gap + args["text"].rstrip("\n") + "\n"
+
+    if name == "replace_in_note":
+        count = before.count(args["old_text"])
+        if count != 1:
+            raise ValueError(f"old_text must be in the note exactly once, found it {count} times")
+        return full, before, before.replace(args["old_text"], args["new_text"])
+
+    raise LookupError(f"Not a write tool: {name}")
+
+
+def preview_change(name: str, args: dict) -> str:
+    """Return the change as a diff the user can read: lines with - go away, lines with + are new."""
+    full, before, after = plan_change(name, args)
+    label = full.relative_to(VAULT).as_posix()
+    diff = difflib.unified_diff(
+        before.splitlines(), after.splitlines(),
+        fromfile="(new note)" if name == "create_note" else label, tofile=label, lineterm="",
+    )
+    return "\n".join(diff)
+
+
+def _write(name: str, args: dict) -> str:
+    full, _, after = plan_change(name, args)
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_text(after, encoding="utf-8")
+    return f"Done: {name} on {full.relative_to(VAULT).as_posix()}"
+
+
+def create_note(path: str, content: str) -> str:
+    """Create a new note. Fails if the note already exists."""
+    return _write("create_note", {"path": path, "content": content})
+
+
+def append_to_note(path: str, text: str) -> str:
+    """Add text to the end of a note that exists."""
+    return _write("append_to_note", {"path": path, "text": text})
+
+
+def replace_in_note(path: str, old_text: str, new_text: str) -> str:
+    """Swap one piece of text in a note for another. old_text must be in the note exactly once."""
+    return _write("replace_in_note", {"path": path, "old_text": old_text, "new_text": new_text})
+
+
 TOOL_SCHEMAS = [
     {
         "type": "function",
@@ -113,6 +185,72 @@ TOOL_SCHEMAS = [
             "additionalProperties": False,
         },
     },
+    {
+        "type": "function",
+        "name": "create_note",
+        "description": (
+            "Create a new note. Fails if the note already exists, so check first. "
+            "The user is asked to approve before anything is written."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": 'Path relative to the vault root, ending in .md, for example "People/Kari Moen.md"',
+                },
+                "content": {"type": "string", "description": "The full text of the new note"},
+            },
+            "required": ["path", "content"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "type": "function",
+        "name": "append_to_note",
+        "description": (
+            "Add text to the end of a note that exists. "
+            "The user is asked to approve before anything is written."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path of the note, relative to the vault root"},
+                "text": {"type": "string", "description": "The text to add at the end"},
+            },
+            "required": ["path", "text"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "type": "function",
+        "name": "replace_in_note",
+        "description": (
+            "Change one piece of a note: old_text is swapped for new_text. old_text must match the "
+            "note exactly and be in it only once, so read the note first and keep the piece small. "
+            "The user is asked to approve before anything is written."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path of the note, relative to the vault root"},
+                "old_text": {"type": "string", "description": "The exact text to replace"},
+                "new_text": {"type": "string", "description": "The text to put in its place"},
+            },
+            "required": ["path", "old_text", "new_text"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
-TOOLS = {"read_note": read_note, "list_notes": list_notes, "search_notes": search_notes}
+TOOLS = {
+    "read_note": read_note,
+    "list_notes": list_notes,
+    "search_notes": search_notes,
+    "create_note": create_note,
+    "append_to_note": append_to_note,
+    "replace_in_note": replace_in_note,
+}
+
+# The tools that change the vault. chat.py asks the user before it runs one of these.
+WRITE_TOOLS = {"create_note", "append_to_note", "replace_in_note"}

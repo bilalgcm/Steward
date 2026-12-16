@@ -6,7 +6,9 @@ The agent runs on the fake vault in `demo_vault/`. My real vault is private and 
 
 ## Status
 
-Milestone 1 is written: the three read-only tools and the agent loop, with tests. It still has to be run against the real model once.
+Milestone 1 is done: the agent answers questions from the demo vault with three read-only tools.
+
+Milestone 2 is written: three write tools (create a note, add to a note, replace text in a note). The agent shows each change as a diff and writes nothing until I type `y`. A no goes back to the model as the tool result.
 
 ## Roadmap
 
@@ -48,6 +50,8 @@ python -m jarvis.chat
 ```
 
 Ask something the demo vault can answer, for example "When is the half marathon?". Each tool call is printed as it happens.
+
+To try a change, ask for one, for example "Add to the half marathon note that I ran 18 km today". Jarvis shows the change and waits for `y`.
 
 ## Run the tests
 
