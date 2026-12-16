@@ -10,7 +10,8 @@ What runs where:
 The page and the server talk with two calls:
   POST /ask      {"question": "..."}   a new question
   POST /approve  {"yes": true}         the answer to "Apply this change?"
-Both return one of:
+  POST /speak    {"text": "...", "language": "no"}   returns MP3 audio (see speech.py)
+The first two return one of:
   {"type": "answer",   "text": "..."}     Steward is done
   {"type": "approval", "preview": "..."}  Steward wants to change a note and waits for a yes
   {"type": "error",    "text": "..."}
@@ -27,7 +28,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from steward import chat, checker
+from steward import chat, checker, speech
 
 HOST, PORT = "127.0.0.1", 8765  # 127.0.0.1 means only this machine can reach the server
 PAGE = Path(__file__).parent / "web" / "index.html"
@@ -99,7 +100,8 @@ def make_handler(session, token):
         def _send(self, status, body, content_type="application/json"):
             data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
-            self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+            charset = "" if content_type.startswith("audio/") else "; charset=utf-8"
+            self.send_header("Content-Type", content_type + charset)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -109,6 +111,7 @@ def make_handler(session, token):
             if self.path != "/":
                 return self._send(404, {"type": "error", "text": "Not found."})
             page = PAGE.read_text(encoding="utf-8").replace("__TOKEN__", token)
+            page = page.replace("__NEURAL_VOICE__", "yes" if speech.is_configured() else "no")
             self._send(200, page.encode("utf-8"), "text/html")
 
         def do_POST(self):
@@ -122,6 +125,13 @@ def make_handler(session, token):
                 return self._send(200, session.ask(body.get("question", "")))
             if self.path == "/approve":
                 return self._send(200, session.decide(body.get("yes", False)))
+            if self.path == "/speak":
+                try:
+                    audio = speech.speak(str(body.get("text", "")), str(body.get("language", "no")))
+                except Exception as exc:
+                    print(f"  [speech] failed: {type(exc).__name__}: {exc}")
+                    return self._send(502, {"type": "error", "text": "The voice is not available right now."})
+                return self._send(200, audio, "audio/mpeg")
             self._send(404, {"type": "error", "text": "Not found."})
 
         def log_message(self, *args):  # keep the terminal for the [tool] and [checker] lines
@@ -141,6 +151,8 @@ def main():
     server = ThreadingHTTPServer((HOST, PORT), make_handler(Session(check=check), secrets.token_urlsafe(16)))
     url = f"http://{HOST}:{PORT}"
     print(f"Steward is listening at {url}  (Ctrl+C to stop)")
+    print("Spoken answers: " + ("Azure neural voice" if speech.is_configured()
+                                else "off (no AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in .env)"))
     webbrowser.open(url)
     try:
         server.serve_forever()

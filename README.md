@@ -16,7 +16,7 @@ Milestone 4 is written: automated evaluation. `evals/cases.json` holds questions
 
 Milestone 5 is written: a second agent, the checker, reviews every answer against the tool results before I see it. If it finds a problem, such as a fact that is in no note or a change that was claimed but not made, the first agent gets one retry.
 
-Milestone 6 is written: voice. A local web page records my voice, turns Norwegian speech into text in the browser with my own NB-Whisper model, sends the text to the agent and shows the answer. Reading the answer aloud is a switch on the page, off by default. Note changes are shown on the page and wait for a yes, by button or by voice.
+Milestone 6 is written: voice. A local web page records my voice, turns Norwegian speech into text in the browser with my own NB-Whisper model, sends the text to the agent and shows the answer. With an Azure Speech key in `.env`, the answer is also read aloud by a neural Norwegian voice. Note changes are shown on the page and wait for a yes, by button or by voice.
 
 ## Roadmap
 
@@ -38,6 +38,7 @@ steward/
   memory.py        long-term memory, kept in memory.md
   checker.py       the second agent that reviews each answer
   server.py        local web server for the voice page
+  speech.py        text to speech with an Azure neural voice
   web/index.html   the voice page: speech to text, text to speech
   evaluate.py      runs the evaluation and scores it
   evaluate_checker.py  tests the checker with answers that are wrong on purpose
@@ -74,9 +75,11 @@ To try a change, ask for one, for example "Add to the half marathon note that I 
 python -m steward.server
 ```
 
-This opens a page at `http://127.0.0.1:8765`. Use Chrome. The first time, the page downloads the speech model, which takes a while. Press **Start talking**, ask in Norwegian, press **Stop**. The answer is shown on the page. Tick **Read answers aloud** to hear it too. You can also type.
+This opens a page at `http://127.0.0.1:8765`. Use Chrome. The first time, the page downloads the speech model, which takes a while. Press **Start talking**, ask in Norwegian, press **Stop**. The answer is shown on the page. You can also type.
 
-The speech model runs in the browser, so the audio stays on the machine. Only the text goes to the agent. The server only accepts calls from this machine and from its own page.
+Spoken answers are optional. Put `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` from an Azure Speech resource in `.env`, and the page reads each answer aloud with a neural voice. `python -m steward.speech` lists the Norwegian voices, and `python -m steward.speech nb-NO-PernilleNeural "Hei"` plays one. Pick one with `AZURE_SPEECH_VOICE`. Without the key the page stays silent.
+
+The speech model runs in the browser, so your voice stays on the machine. Only the text goes to the agent, and the answer text goes to Azure Speech if spoken answers are on. The server only accepts calls from this machine and from its own page.
 
 Add `--no-checker` for faster answers.
 

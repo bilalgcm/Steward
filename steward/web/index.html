@@ -54,7 +54,7 @@
       <option value="en">English</option>
     </select>
   </label>
-  <label><input type="checkbox" id="speak"> Read answers aloud</label>
+  <label id="speakLabel"><input type="checkbox" id="speak"> Read answers aloud</label>
 </div>
 
 <script type="module">
@@ -62,6 +62,7 @@
 import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4";
 
 const TOKEN = "__TOKEN__";                         // filled in by server.py
+const NEURAL_VOICE = "__NEURAL_VOICE__" === "yes"; // filled in by server.py: is the Azure voice set up?
 const SPEECH_MODEL = "bilalgcm/nb-whisper-small-onnx";
 const SAMPLE_RATE = 16000;                         // what Whisper expects
 
@@ -72,6 +73,7 @@ let transcriber = null;     // the speech-to-text model, once it is loaded
 let recorder = null;        // set while we are recording
 let waitingForApproval = false;
 let busy = false;           // true while Steward is working on something
+let playing = null;         // the answer that is being read aloud right now
 
 // ---------- speech to text ----------
 
@@ -127,7 +129,7 @@ async function startRecording() {
     $("talk").disabled = false;
   };
   recorder.start();
-  speechSynthesis.cancel();   // stop talking when the user starts
+  stopSpeaking();             // stop talking when the user starts
   $("talk").classList.add("recording");
   $("talk").textContent = "Stop";
   status("Listening...");
@@ -147,19 +149,33 @@ async function heard(text) {
 
 // ---------- text to speech ----------
 
-function say(text) {
-  if (!$("speak").checked) return;
-  const language = $("language").value === "no" ? "nb" : "en";
+// Answers are read aloud by an Azure neural voice. The server makes the audio (see speech.py),
+// because the key must stay on the server. Without that voice set up, Steward stays silent.
+function stopSpeaking() {
+  if (playing) { playing.pause(); playing = null; }
+}
+
+async function say(text) {
+  stopSpeaking();
+  if (!NEURAL_VOICE || !$("speak").checked) return;
   // Take out what should not be read aloud: Markdown marks and note links.
-  const clean = text.replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/[*_`#>|]/g, "");
-  const utterance = new SpeechSynthesisUtterance(clean);
-  const voices = speechSynthesis.getVoices();
-  const voice = voices.find((v) => v.lang.toLowerCase().startsWith(language))
-             || voices.find((v) => language === "nb" && v.lang.toLowerCase().startsWith("no"));
-  if (voice) utterance.voice = voice;
-  utterance.lang = voice ? voice.lang : (language === "nb" ? "nb-NO" : "en-US");
-  speechSynthesis.cancel();
-  speechSynthesis.speak(utterance);
+  const clean = text.replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/[*_`#>|]/g, "").trim();
+  if (!clean) return;
+  try {
+    const response = await fetch("/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Steward-Token": TOKEN },
+      body: JSON.stringify({ text: clean, language: $("language").value }),
+    });
+    if (!response.ok) throw new Error(`The server answered ${response.status}`);
+    const audio = new Audio(URL.createObjectURL(await response.blob()));
+    playing = audio;
+    audio.onended = () => { URL.revokeObjectURL(audio.src); if (playing === audio) playing = null; };
+    await audio.play();
+  } catch (error) {
+    console.error(error);
+    status("Could not read the answer aloud. Details are in the terminal and the browser console.");
+  }
 }
 
 // ---------- talking to the server ----------
@@ -238,7 +254,12 @@ $("text").onkeydown = (event) => {
   ask(question);
 };
 
-speechSynthesis.getVoices();   // some browsers only fill the voice list after the first call
+if (NEURAL_VOICE) {
+  $("speak").checked = true;
+} else {
+  $("speak").disabled = true;
+  $("speakLabel").append(" (needs the Azure voice, see the README)");
+}
 loadSpeechModel();
 </script>
 </body>
