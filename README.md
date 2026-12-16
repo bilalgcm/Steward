@@ -6,7 +6,7 @@ The agent runs on the fake vault in `demo_vault/`. My real vault is private and 
 
 ## Status
 
-Milestone 1 is in progress. The repo is scaffolded. The agent loop and the tools are not written yet.
+Milestone 1 is written: the three read-only tools and the agent loop, with tests. It still has to be run against the real model once.
 
 ## Roadmap
 
@@ -40,6 +40,14 @@ cp .env.example .env
 ```
 
 Then fill in `.env` with your own values. `.env` is ignored by git.
+
+## Run the agent
+
+```
+python -m jarvis.chat
+```
+
+Ask something the demo vault can answer, for example "When is the half marathon?". Each tool call is printed as it happens.
 
 ## Run the tests
 

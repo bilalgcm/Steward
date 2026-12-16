@@ -1,9 +1,122 @@
-"""The agent loop in the terminal. Bilal writes this.
+"""Chat with Jarvis in the terminal.
 
-Port the loop from the course agent's chat.py, with two changes:
-1. Keep the message history in a list in this file. Do not use previous_response_id.
-2. Put the model call behind one function, so the provider can be swapped later.
+The agent loop:
+  1. Add the question to the history and send the whole history to the model.
+  2. If the model asks for a tool, run the Python function and add the result to the history.
+  3. Repeat until the model answers in text.
 
-Done for the first session: one question is answered correctly from the demo vault,
-with the tool call visible in the terminal.
+The history is a plain Python list that lives in this file. The server keeps nothing for us:
+every call sends the full list again.
+
+Run from the repo root:  python -m jarvis.chat
+Needs in .env: AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, AZURE_OPENAI_DEPLOYMENT
 """
+import json
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+from openai import OpenAI
+
+from jarvis.tools import TOOL_SCHEMAS, TOOLS
+
+ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
+
+ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT", "").rstrip("/")
+API_KEY = os.getenv("AZURE_OPENAI_API_KEY")
+DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT")
+INSTRUCTIONS = (Path(__file__).parent / "instructions.md").read_text(encoding="utf-8")
+MAX_TOOL_ROUNDS = 5  # stop runaway loops
+
+_client = None  # made on first use, so the tests can import this file without a .env
+
+
+def instructions():
+    """The model has no clock, so we tell it today's date on every call."""
+    now = datetime.now(ZoneInfo("Europe/Oslo"))
+    return f"{INSTRUCTIONS}\nCurrent date and time in Oslo: {now:%A %Y-%m-%d %H:%M}."
+
+
+def call_model(history):
+    """Send the history to the model and return its reply in our own format.
+
+    This is the only function that knows which provider we use. To swap provider,
+    rewrite this function and keep the return value the same:
+
+      text        the model's answer as text ("" if it only asked for tools)
+      tool_calls  a list of {"call_id", "name", "arguments"}, one per tool it wants run
+      items       what to add to the history so the model remembers this reply
+    """
+    global _client
+    if _client is None:
+        _client = OpenAI(base_url=f"{ENDPOINT}/openai/v1/", api_key=API_KEY)
+    response = _client.responses.create(
+        model=DEPLOYMENT, instructions=instructions(), tools=TOOL_SCHEMAS, input=history,
+    )
+    tool_calls = [
+        {"call_id": item.call_id, "name": item.name, "arguments": item.arguments}
+        for item in response.output if item.type == "function_call"
+    ]
+    return {"text": response.output_text, "tool_calls": tool_calls, "items": list(response.output)}
+
+
+def run_tool(call):
+    """Run one tool call from the model and return the result as a JSON string."""
+    func = TOOLS.get(call["name"])
+    try:
+        args = json.loads(call["arguments"] or "{}")
+        print(f"  [tool] {call['name']}({', '.join(f'{k}={v!r}' for k, v in args.items())})")
+        if func is None:
+            raise LookupError(f"Unknown tool {call['name']}")
+        result = func(**args)
+    except Exception as exc:  # the model should hear about failures, not crash the chat
+        result = {"error": f"{type(exc).__name__}: {exc}"}
+        print(f"  [tool] error: {result['error']}")
+    return json.dumps(result, ensure_ascii=False)
+
+
+def answer(history, question, model=None):
+    """One user turn: may involve several tool rounds. Adds everything to history."""
+    model = model or call_model
+    history.append({"role": "user", "content": question})
+    for _ in range(MAX_TOOL_ROUNDS):
+        reply = model(history)
+        history.extend(reply["items"])
+        if not reply["tool_calls"]:
+            return reply["text"]
+        for call in reply["tool_calls"]:
+            history.append(
+                {"type": "function_call_output", "call_id": call["call_id"], "output": run_tool(call)}
+            )
+    # Out of rounds. Say so in the history too, so the next question starts from a clean state.
+    text = f"I stopped after {MAX_TOOL_ROUNDS} tool rounds without reaching an answer."
+    history.append({"role": "assistant", "content": text})
+    return text
+
+
+def main():
+    missing = [n for n, v in [("AZURE_OPENAI_ENDPOINT", ENDPOINT), ("AZURE_OPENAI_API_KEY", API_KEY),
+                              ("AZURE_OPENAI_DEPLOYMENT", DEPLOYMENT)] if not v]
+    if missing:
+        sys.exit(f"Missing in .env: {', '.join(missing)}")
+
+    print("Jarvis. Ask about the notes in the demo vault. Type 'exit' to quit.\n")
+    history = []  # the whole conversation: questions, tool calls, tool results, answers
+    while True:
+        try:
+            question = input("You: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if question.lower() in {"exit", "quit", "q"}:
+            break
+        if not question:
+            continue
+        print(f"\nJarvis: {answer(history, question)}\n")
+
+
+if __name__ == "__main__":
+    main()
