@@ -132,6 +132,16 @@ def test_the_page_is_served_with_the_token_filled_in(running):
     assert "bilalgcm/nb-whisper-small-onnx" in page
 
 
+def test_the_page_can_load_its_script_and_nothing_else(running):
+    with urllib.request.urlopen(running + "/vad.js") as response:
+        assert "javascript" in response.headers["Content-Type"]
+        assert b"class SpeechDetector" in response.read()
+    for path in ("/server.py", "/../chat.py", "/web/index.html", "/.env"):
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(running + path)
+        assert error.value.code == 404
+
+
 def test_ask_over_http(running):
     assert post(running + "/ask", {"question": "Hi"}) == {"type": "answer", "text": "Hello over HTTP"}
 

@@ -19,8 +19,8 @@
   .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   button { font: inherit; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); cursor: pointer; }
   button:disabled { opacity: 0.5; cursor: default; }
-  #talk { background: var(--accent); color: white; border: none; min-width: 150px; }
-  #talk.recording { background: #c33; }
+  #conversation { background: var(--accent); color: white; border: none; min-width: 190px; }
+  #conversation.on, #talk.recording { background: #c33; color: white; border: none; }
   #text { flex: 1; min-width: 180px; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); }
   .settings { margin-top: 14px; font-size: 14px; color: #888; display: flex; gap: 16px; flex-wrap: wrap; }
   [hidden] { display: none !important; }
@@ -43,7 +43,8 @@
 </div>
 
 <div class="controls">
-  <button id="talk" disabled>Start talking</button>
+  <button id="conversation" disabled>Start conversation</button>
+  <button id="talk" disabled>Talk once</button>
   <input id="text" placeholder="or type here and press Enter" autocomplete="off">
 </div>
 
@@ -60,6 +61,7 @@
 <script type="module">
 // The speech model runs here in the browser, with Transformers.js.
 import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4";
+import { SpeechDetector } from "/vad.js";
 
 const TOKEN = "__TOKEN__";                         // filled in by server.py
 const NEURAL_VOICE = "__NEURAL_VOICE__" === "yes"; // filled in by server.py: is the Azure voice set up?
@@ -74,6 +76,8 @@ let recorder = null;        // set while we are recording
 let waitingForApproval = false;
 let busy = false;           // true while Steward is working on something
 let playing = null;         // the answer that is being read aloud right now
+let talking = false;        // true from the moment Steward starts on a spoken answer until it ends
+let conversation = null;    // the microphone and the detector, while a hands-free conversation is on
 
 // ---------- speech to text ----------
 
@@ -95,13 +99,23 @@ async function loadSpeechModel() {
       },
     });
     $("talk").disabled = false;
-    status("Ready. Press Start talking, or type.");
+    $("conversation").disabled = false;
+    status("Ready. Press Start conversation and just talk, or type.");
   } catch (error) {
     console.error(error);
     status("The speech model could not be loaded. You can still type. Details are in the browser console.");
   }
 }
 
+// Decode a recording, resample it to 16 kHz mono (what the model takes) and turn it into text.
+async function recordingToText(chunks) {
+  const context = new AudioContext({ sampleRate: SAMPLE_RATE });
+  const decoded = await context.decodeAudioData(await new Blob(chunks).arrayBuffer());
+  await context.close();
+  return transcribe(decoded.getChannelData(0));
+}
+
+// "Talk once": press to start, press again to stop.
 async function startRecording() {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   const chunks = [];
@@ -111,28 +125,142 @@ async function startRecording() {
     stream.getTracks().forEach((track) => track.stop());
     recorder = null;
     $("talk").classList.remove("recording");
-    $("talk").textContent = "Start talking";
+    $("talk").textContent = "Talk once";
     $("talk").disabled = true;
     try {
       status("Turning speech into text...");
-      // Decode the recording and resample it to 16 kHz mono, which is what the model takes.
-      const context = new AudioContext({ sampleRate: SAMPLE_RATE });
-      const decoded = await context.decodeAudioData(await new Blob(chunks).arrayBuffer());
-      await context.close();
-      const text = await transcribe(decoded.getChannelData(0));
+      const text = await recordingToText(chunks);
       if (text) await heard(text);
       else status("I did not hear anything. Try again.");
     } catch (error) {
       console.error(error);
       status("Could not turn that into text. Details are in the browser console.");
     }
-    $("talk").disabled = false;
+    $("talk").disabled = Boolean(conversation);
   };
   recorder.start();
   stopSpeaking();             // stop talking when the user starts
   $("talk").classList.add("recording");
   $("talk").textContent = "Stop";
   status("Listening...");
+}
+
+// ---------- hands-free conversation ----------
+//
+// The loop: listen until the user has stopped talking, turn the speech into text, let Steward
+// answer aloud, then listen again. While Steward thinks and talks we do not record, so it
+// never hears its own voice.
+
+const DROP_SILENCE_MS = 8000;  // start the recording over when nobody has talked for this long
+
+async function startConversation() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  const context = new AudioContext();
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 2048;
+  context.createMediaStreamSource(stream).connect(analyser);
+  conversation = { stream, context, analyser, samples: new Float32Array(analyser.fftSize),
+                   detector: new SpeechDetector(), timer: null, recorder: null, chunks: [], silentMs: 0 };
+  $("conversation").classList.add("on");
+  $("conversation").textContent = "Stop conversation";
+  $("talk").disabled = true;
+  stopSpeaking();
+  listen(conversation);
+}
+
+function stopConversation() {
+  const c = conversation;
+  conversation = null;
+  if (!c) return;
+  clearInterval(c.timer);
+  if (c.recorder) c.recorder.stop();
+  c.stream.getTracks().forEach((track) => track.stop());
+  c.context.close();
+  stopSpeaking();
+  $("conversation").classList.remove("on");
+  $("conversation").textContent = "Start conversation";
+  $("talk").disabled = !transcriber;
+  status("Ready.");
+}
+
+// How loud the microphone is right now: the RMS of the latest samples.
+function loudness(c) {
+  c.analyser.getFloatTimeDomainData(c.samples);
+  let sum = 0;
+  for (const sample of c.samples) sum += sample * sample;
+  return Math.sqrt(sum / c.samples.length);
+}
+
+function startTake(c) {
+  const chunks = [];
+  c.chunks = chunks;
+  c.silentMs = 0;
+  c.recorder = new MediaRecorder(c.stream);
+  c.recorder.ondataavailable = (event) => chunks.push(event.data);
+  c.recorder.start();
+}
+
+// Stop the current recording and return what it holds.
+function endTake(c) {
+  return new Promise((resolve) => {
+    const taken = c.recorder, chunks = c.chunks;
+    c.recorder = null;
+    taken.onstop = () => resolve(chunks);
+    taken.stop();
+  });
+}
+
+function listen(c) {
+  c.detector.reset();
+  startTake(c);
+  status("Listening. Just talk.");
+  let last = performance.now();
+  c.timer = setInterval(async () => {
+    const now = performance.now();
+    // A typed question or a press on Yes or No can make Steward work and talk while we listen.
+    // Throw away what the microphone picks up meanwhile, so Steward never hears itself.
+    if (busy || talking) {
+      c.deaf = true;
+      last = now;
+      return;
+    }
+    if (c.deaf) {
+      c.deaf = false;
+      c.detector.reset();
+      endTake(c);
+      startTake(c);
+      status("Listening. Just talk.");
+    }
+    const event = c.detector.feed(loudness(c), now - last);
+    c.silentMs = c.detector.speaking || c.detector.loudMs ? 0 : c.silentMs + (now - last);
+    last = now;
+
+    if (event === "start") status("I hear you...");
+    if (event === "noise" || c.silentMs >= DROP_SILENCE_MS) {  // nothing worth keeping: start over
+      endTake(c);
+      startTake(c);
+      if (event === "noise") status("Listening. Just talk.");
+    }
+    if (event !== "end") return;
+
+    // The user has stopped talking. Stop listening, answer, then listen again.
+    clearInterval(c.timer);
+    const chunks = await endTake(c);
+    await takeTurn(chunks);
+    setTimeout(() => { if (conversation === c) listen(c); }, 300);  // let the last sound die out first
+  }, 50);
+}
+
+async function takeTurn(chunks) {
+  try {
+    status("Turning speech into text...");
+    const text = await recordingToText(chunks);
+    if (text.replace(/[^\p{L}\p{N}]/gu, "").length < 2) return;  // nothing but a noise
+    await heard(text);  // comes back when Steward has finished talking
+  } catch (error) {
+    console.error(error);
+    status("Could not turn that into text. Details are in the browser console.");
+  }
 }
 
 // What was said is either an answer to "apply this change?" or a new question.
@@ -155,12 +283,14 @@ function stopSpeaking() {
   if (playing) { playing.pause(); playing = null; }
 }
 
+// Read text aloud. Comes back when the audio has finished or was stopped.
 async function say(text) {
   stopSpeaking();
   if (!NEURAL_VOICE || !$("speak").checked) return;
   // Take out what should not be read aloud: Markdown marks and note links.
   const clean = text.replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/[*_`#>|]/g, "").trim();
   if (!clean) return;
+  talking = true;
   try {
     const response = await fetch("/speak", {
       method: "POST",
@@ -170,12 +300,19 @@ async function say(text) {
     if (!response.ok) throw new Error(`The server answered ${response.status}`);
     const audio = new Audio(URL.createObjectURL(await response.blob()));
     playing = audio;
-    audio.onended = () => { URL.revokeObjectURL(audio.src); if (playing === audio) playing = null; };
-    await audio.play();
+    await new Promise((resolve, reject) => {
+      audio.onended = resolve;
+      audio.onpause = resolve;
+      audio.onerror = () => reject(new Error("The audio could not be played"));
+      audio.play().catch(reject);
+    });
+    URL.revokeObjectURL(audio.src);
+    if (playing === audio) playing = null;
   } catch (error) {
     console.error(error);
     status("Could not read the answer aloud. Details are in the terminal and the browser console.");
   }
+  talking = false;
 }
 
 // ---------- talking to the server ----------
@@ -198,34 +335,38 @@ function show(kind, text) {
 }
 
 // The server answers every call with an answer, an approval request or an error.
+// Returns a promise that is done when anything read aloud has finished.
 function handle(reply) {
   waitingForApproval = reply.type === "approval";
   $("approval").hidden = !waitingForApproval;
   if (reply.type === "approval") {
     $("preview").textContent = reply.preview;
     status("Waiting for your yes or no.");
-    say($("language").value === "no" ? "Jeg vil endre et notat. Skal jeg gjøre det?" : "I want to change a note. Should I?");
+    return say($("language").value === "no" ? "Jeg vil endre et notat. Skal jeg gjøre det?" : "I want to change a note. Should I?");
   } else if (reply.type === "answer") {
     show("steward", reply.text);
     status("Ready.");
-    say(reply.text);
+    return say(reply.text);
   } else {
     show("error", reply.text || "Something went wrong.");
     status("Ready.");
   }
+  return Promise.resolve();
 }
 
 async function send(path, body) {
   if (busy) return;
   busy = true;
   status("Steward is working...");
+  let reply;
   try {
-    handle(await post(path, body));
+    reply = await post(path, body);
   } catch (error) {
     console.error(error);
-    handle({ type: "error", text: "Could not reach the server. Is python -m steward.server still running?" });
+    reply = { type: "error", text: "Could not reach the server. Is python -m steward.server still running?" };
   }
   busy = false;
+  await handle(reply);  // wait until the answer has been read aloud
 }
 
 async function ask(question) {
@@ -242,6 +383,10 @@ async function decide(yes) {
 // ---------- buttons ----------
 
 $("talk").onclick = () => (recorder ? recorder.stop() : startRecording().catch((error) => {
+  console.error(error);
+  status("No access to the microphone. Allow it in the browser and try again.");
+}));
+$("conversation").onclick = () => (conversation ? stopConversation() : startConversation().catch((error) => {
   console.error(error);
   status("No access to the microphone. Allow it in the browser and try again.");
 }));

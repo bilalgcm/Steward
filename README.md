@@ -40,6 +40,7 @@ steward/
   server.py        local web server for the voice page
   speech.py        text to speech with an Azure neural voice
   web/index.html   the voice page: speech to text, text to speech
+  web/vad.js       notices when you start and stop talking
   evaluate.py      runs the evaluation and scores it
   evaluate_checker.py  tests the checker with answers that are wrong on purpose
   instructions.md  the system prompt
@@ -75,7 +76,7 @@ To try a change, ask for one, for example "Add to the half marathon note that I 
 python -m steward.server
 ```
 
-This opens a page at `http://127.0.0.1:8765`. Use Chrome. The first time, the page downloads the speech model, which takes a while. Press **Start talking**, ask in Norwegian, press **Stop**. The answer is shown on the page. You can also type.
+This opens a page at `http://127.0.0.1:8765`. Use Chrome. The first time, the page downloads the speech model, which takes a while. Press **Start conversation** and just talk, in Norwegian. The page notices when you stop talking, Steward answers, and then it listens again, like a call. **Talk once** is the manual way: press, ask, press again. The answer is shown on the page. You can also type.
 
 Spoken answers are optional. Put `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` from an Azure Speech resource in `.env`, and the page reads each answer aloud with a neural voice. `python -m steward.speech` lists the Norwegian voices, and `python -m steward.speech nb-NO-PernilleNeural "Hei"` plays one. Pick one with `AZURE_SPEECH_VOICE`. Without the key the page stays silent.
 

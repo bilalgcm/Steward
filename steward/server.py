@@ -31,13 +31,17 @@ from pathlib import Path
 from steward import chat, checker, speech
 
 HOST, PORT = "127.0.0.1", 8765  # 127.0.0.1 means only this machine can reach the server
-PAGE = Path(__file__).parent / "web" / "index.html"
+WEB = Path(__file__).parent / "web"
+PAGE = WEB / "index.html"
+SCRIPTS = {"/vad.js"}  # the only other files the page may load from us
 APPROVAL_TIMEOUT = 300  # seconds to wait for a yes or no before the change counts as declined
 
 VOICE_INSTRUCTIONS = (
     "The user talks to you by voice and your answer is read aloud. Answer in one to three short "
     "sentences. No lists, no Markdown, no file paths and no note links: say the name of a note instead. "
-    "The question comes from speech recognition, so a name can be misspelled. Search for the closest match."
+    "The question comes from speech recognition, so a name can be misspelled. Search for the closest match. "
+    "The user may greet you or call you by another name, such as the name of your voice. They mean you: "
+    "answer like a person would, without searching the notes for that name."
 )
 
 
@@ -108,6 +112,8 @@ def make_handler(session, token):
             self.wfile.write(data)
 
         def do_GET(self):
+            if self.path in SCRIPTS:
+                return self._send(200, (WEB / self.path[1:]).read_bytes(), "text/javascript")
             if self.path != "/":
                 return self._send(404, {"type": "error", "text": "Not found."})
             page = PAGE.read_text(encoding="utf-8").replace("__TOKEN__", token)
