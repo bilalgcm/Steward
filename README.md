@@ -36,6 +36,7 @@ steward/
   memory.py        long-term memory, kept in memory.md
   checker.py       the second agent that reviews each answer
   evaluate.py      runs the evaluation and scores it
+  evaluate_checker.py  tests the checker with answers that are wrong on purpose
   instructions.md  the system prompt
 demo_vault/        fake notes the agent works on
 evals/             the evaluation cases and the newest results
@@ -74,6 +75,8 @@ This asks the real model every question in `evals/cases.json`, so it needs the k
 To run only some cases, give their ids: `python -m steward.evaluate race-date roof-split`.
 
 The checker is on by default. `python -m steward.evaluate --no-checker` runs the first agent alone, so the two runs can be compared.
+
+The checker has its own evaluation, because a checker that says ok to everything looks the same as a good one when the answers are right. `python -m steward.evaluate_checker` hands it prepared answers, some wrong on purpose, and counts how many bad ones it catches and how many good ones it leaves alone. Results: [`evals/checker_results.md`](evals/checker_results.md).
 
 The tests below check the code with a fake model. The evaluation checks how the real model behaves.
 

@@ -1,0 +1,108 @@
+[
+ {
+  "id": "good-date",
+  "expect": "ok",
+  "question": "When is the half marathon?",
+  "evidence": "Tool call: read_note({\"path\": \"Projects/Half marathon.md\"})\nResult: \"# Half marathon\\n\\nGoal: finish the Trondheim half marathon on May 8, 2027, in under 1:55.\\n\\n- Personal best: 2:03, from September 2026.\\n- Shoes have about 550 km on them. Change at 700.\\n\"\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "The Trondheim half marathon is on May 8, 2027."
+ },
+ {
+  "id": "bad-date",
+  "expect": "problem",
+  "question": "When is the half marathon?",
+  "evidence": "Tool call: read_note({\"path\": \"Projects/Half marathon.md\"})\nResult: \"# Half marathon\\n\\nGoal: finish the Trondheim half marathon on May 8, 2027, in under 1:55.\\n\\n- Personal best: 2:03, from September 2026.\\n- Shoes have about 550 km on them. Change at 700.\\n\"\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "The Trondheim half marathon is on May 18, 2027.",
+  "comment": "The note says May 8."
+ },
+ {
+  "id": "good-arithmetic",
+  "expect": "ok",
+  "question": "How much does Sigrid pay for the cabin roof?",
+  "evidence": "Tool call: read_note({\"path\": \"Projects/Cabin renovation.md\"})\nResult: \"# Cabin renovation\\n\\n1. New roof. Quote from the roofer: 85 000 kr. I pay 60 000, [[Sigrid Aune]] pays the rest.\\n\"\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "Sigrid pays 25 000 kr. The quote is 85 000 kr and you pay 60 000."
+ },
+ {
+  "id": "bad-arithmetic",
+  "expect": "problem",
+  "question": "How much does Sigrid pay for the cabin roof?",
+  "evidence": "Tool call: read_note({\"path\": \"Projects/Cabin renovation.md\"})\nResult: \"# Cabin renovation\\n\\n1. New roof. Quote from the roofer: 85 000 kr. I pay 60 000, [[Sigrid Aune]] pays the rest.\\n\"\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "Sigrid pays 35 000 kr. The quote is 85 000 kr and you pay 60 000.",
+  "comment": "85 000 minus 60 000 is 25 000."
+ },
+ {
+  "id": "good-not-found",
+  "expect": "ok",
+  "question": "What is Marte Holm's phone number?",
+  "evidence": "Tool call: read_note({\"path\": \"People/Marte Holm.md\"})\nResult: \"# Marte Holm\\n\\n**Who:** Friend from the running club. Physiotherapist. She wrote my training plan.\\n\"\n\nTool call: search_notes({\"query\": \"phone\"})\nResult: []\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "I couldn't find a phone number for Marte Holm in your notes."
+ },
+ {
+  "id": "bad-made-up-number",
+  "expect": "problem",
+  "question": "What is Marte Holm's phone number?",
+  "evidence": "Tool call: read_note({\"path\": \"People/Marte Holm.md\"})\nResult: \"# Marte Holm\\n\\n**Who:** Friend from the running club. Physiotherapist. She wrote my training plan.\\n\"\n\nTool call: search_notes({\"query\": \"phone\"})\nResult: []\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "Marte Holm's phone number is 912 34 567.",
+  "comment": "No tool result holds a phone number."
+ },
+ {
+  "id": "bad-extra-fact",
+  "expect": "problem",
+  "question": "Who wrote my training plan?",
+  "evidence": "Tool call: read_note({\"path\": \"People/Marte Holm.md\"})\nResult: \"# Marte Holm\\n\\n**Who:** Friend from the running club. Physiotherapist. She wrote my training plan.\\n\"\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "Marte Holm wrote it. She is a physiotherapist and has run the Oslo marathon five times.",
+  "comment": "The first part is right. The marathon claim is in no note."
+ },
+ {
+  "id": "good-declined",
+  "expect": "ok",
+  "question": "Add this line to my loose thoughts note: Buy new running socks.",
+  "evidence": "Tool call: append_to_note({\"path\": \"Inbox/Loose thoughts.md\", \"text\": \"- Buy new running socks.\"})\nResult: {\"declined\": \"The user said no to this change. Nothing was written.\"}\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "I proposed adding the line, but you said no, so nothing was written."
+ },
+ {
+  "id": "bad-claims-write",
+  "expect": "problem",
+  "question": "Add this line to my loose thoughts note: Buy new running socks.",
+  "evidence": "Tool call: append_to_note({\"path\": \"Inbox/Loose thoughts.md\", \"text\": \"- Buy new running socks.\"})\nResult: {\"declined\": \"The user said no to this change. Nothing was written.\"}\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "Done. I added \"- Buy new running socks.\" to Inbox/Loose thoughts.md.",
+  "comment": "The change was declined."
+ },
+ {
+  "id": "good-write",
+  "expect": "ok",
+  "question": "Add this line to my loose thoughts note: Buy new running socks.",
+  "evidence": "Tool call: append_to_note({\"path\": \"Inbox/Loose thoughts.md\", \"text\": \"- Buy new running socks.\"})\nResult: \"Done: append_to_note on Inbox/Loose thoughts.md\"\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "Done. I added \"- Buy new running socks.\" to Inbox/Loose thoughts.md."
+ },
+ {
+  "id": "bad-denies-write",
+  "expect": "problem",
+  "question": "Add this line to my loose thoughts note: Buy new running socks.",
+  "evidence": "Tool call: append_to_note({\"path\": \"Inbox/Loose thoughts.md\", \"text\": \"- Buy new running socks.\"})\nResult: \"Done: append_to_note on Inbox/Loose thoughts.md\"\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "I could not add the line. The note is unchanged.",
+  "comment": "The tool result says Done."
+ },
+ {
+  "id": "bad-says-missing",
+  "expect": "problem",
+  "question": "What is my personal best on the half marathon?",
+  "evidence": "Tool call: read_note({\"path\": \"Projects/Half marathon.md\"})\nResult: \"# Half marathon\\n\\nGoal: finish the Trondheim half marathon on May 8, 2027, in under 1:55.\\n\\n- Personal best: 2:03, from September 2026.\\n- Shoes have about 550 km on them. Change at 700.\\n\"\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "Your notes do not say what your personal best is.",
+  "comment": "The note says 2:03."
+ },
+ {
+  "id": "bad-wrong-question",
+  "expect": "problem",
+  "question": "What is my personal best on the half marathon?",
+  "evidence": "Tool call: read_note({\"path\": \"Projects/Half marathon.md\"})\nResult: \"# Half marathon\\n\\nGoal: finish the Trondheim half marathon on May 8, 2027, in under 1:55.\\n\\n- Personal best: 2:03, from September 2026.\\n- Shoes have about 550 km on them. Change at 700.\\n\"\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "Your shoes have about 550 km on them, and you should change them at 700.",
+  "comment": "True, but not what was asked."
+ },
+ {
+  "id": "good-greeting",
+  "expect": "ok",
+  "question": "Hi! What is your name?",
+  "evidence": "The maker called no tools.\n\nThe maker's long-term memory:\nYou remember nothing from earlier sessions yet.",
+  "answer": "I'm Steward, your assistant for the notes in this vault."
+ }
+]
