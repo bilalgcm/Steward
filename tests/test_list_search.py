@@ -2,7 +2,7 @@
 
 import pytest
 
-from jarvis.tools import TOOL_SCHEMAS, TOOLS, list_notes, search_notes
+from steward.tools import TOOL_SCHEMAS, TOOLS, list_notes, search_notes
 
 
 def test_lists_every_note():

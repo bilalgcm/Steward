@@ -5,8 +5,8 @@ import shutil
 
 import pytest
 
-from jarvis import tools
-from jarvis.chat import answer, run_tool
+from steward import tools
+from steward.chat import answer, run_tool
 
 NOTE = "Projects/Half marathon.md"
 

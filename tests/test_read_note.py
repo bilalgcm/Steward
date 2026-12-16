@@ -2,7 +2,7 @@
 
 import pytest
 
-from jarvis.tools import read_note
+from steward.tools import read_note
 
 
 def test_reads_a_note_that_exists():

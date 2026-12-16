@@ -2,7 +2,7 @@
 
 import json
 
-from jarvis.chat import MAX_TOOL_ROUNDS, answer
+from steward.chat import MAX_TOOL_ROUNDS, OUT_OF_ROUNDS, answer, is_question
 
 
 def tool_reply(name, arguments, call_id="call_1"):
@@ -77,5 +77,15 @@ def test_stops_after_max_tool_rounds():
     history = []
     text = answer(history, "Loop forever", model)
     assert "stopped" in text
-    assert len(model.history_lengths) == MAX_TOOL_ROUNDS
+    assert len(model.history_lengths) == MAX_TOOL_ROUNDS + 1  # the rounds, plus one last chance
     assert history[-1] == {"role": "assistant", "content": text}
+
+
+def test_out_of_rounds_gets_one_last_chance_to_answer():
+    replies = [tool_reply("list_notes", {}) for _ in range(MAX_TOOL_ROUNDS)]
+    model = FakeModel(replies + [text_reply("The notes do not say.")])
+    history = []
+    assert answer(history, "Something hard", model) == "The notes do not say."
+    assert history[-2] == {"role": "user", "content": OUT_OF_ROUNDS}  # the nudge to answer now
+    assert not is_question(history[-2])  # it does not count as a question from the user
+    assert history[-1] == {"role": "assistant", "content": "The notes do not say."}

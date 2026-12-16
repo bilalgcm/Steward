@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from jarvis import chat, memory
-from jarvis.tools import TOOL_SCHEMAS, TOOLS
+from steward import chat, memory
+from steward.tools import TOOL_SCHEMAS, TOOLS
 
 
 @pytest.fixture(autouse=True)

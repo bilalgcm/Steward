@@ -1,4 +1,4 @@
-# jarvis-agent
+# Steward
 
 A personal agent on top of an Obsidian vault, built in the open, one milestone at a time.
 
@@ -10,7 +10,11 @@ Milestone 1 is done: the agent answers questions from the demo vault with three 
 
 Milestone 2 is written: three write tools (create a note, add to a note, replace text in a note). The agent shows each change as a diff and writes nothing until I type `y`. A no goes back to the model as the tool result.
 
-Milestone 3 is written: memory. Short term is the message history of the session, cut to the newest 20 questions. Long term is `memory.md`, a small file of facts that Jarvis adds to with `remember`, cleans up with `forget`, and gets back in its instructions in every session.
+Milestone 3 is written: memory. Short term is the message history of the session, cut to the newest 20 questions. Long term is `memory.md`, a small file of facts that Steward adds to with `remember`, cleans up with `forget`, and gets back in its instructions in every session.
+
+Milestone 4 is written: automated evaluation. `evals/cases.json` holds questions with known answers from the demo vault. One command runs them all against the real model and scores each one. The newest results are in [`evals/results.md`](evals/results.md).
+
+Milestone 5 is written: a second agent, the checker, reviews every answer against the tool results before I see it. If it finds a problem, such as a fact that is in no note or a change that was claimed but not made, the first agent gets one retry.
 
 ## Roadmap
 
@@ -26,12 +30,15 @@ Each milestone ships on its own.
 ## Layout
 
 ```
-jarvis/
+steward/
   chat.py          the agent loop (terminal)
   tools.py         the tools the agent can call
   memory.py        long-term memory, kept in memory.md
+  checker.py       the second agent that reviews each answer
+  evaluate.py      runs the evaluation and scores it
   instructions.md  the system prompt
 demo_vault/        fake notes the agent works on
+evals/             the evaluation cases and the newest results
 tests/             tests the tools have to pass
 ```
 
@@ -49,12 +56,26 @@ Then fill in `.env` with your own values. `.env` is ignored by git.
 ## Run the agent
 
 ```
-python -m jarvis.chat
+python -m steward.chat
 ```
 
 Ask something the demo vault can answer, for example "When is the half marathon?". Each tool call is printed as it happens.
 
-To try a change, ask for one, for example "Add to the half marathon note that I ran 18 km today". Jarvis shows the change and waits for `y`.
+To try a change, ask for one, for example "Add to the half marathon note that I ran 18 km today". Steward shows the change and waits for `y`.
+
+## Run the evaluation
+
+```
+python -m steward.evaluate
+```
+
+This asks the real model every question in `evals/cases.json`, so it needs the keys in `.env` and takes a few minutes. Each case starts with an empty history, an empty memory and its own copy of the demo vault. A case checks the answer, the tools that were called, and for write cases what is in the note afterwards.
+
+To run only some cases, give their ids: `python -m steward.evaluate race-date roof-split`.
+
+The checker is on by default. `python -m steward.evaluate --no-checker` runs the first agent alone, so the two runs can be compared.
+
+The tests below check the code with a fake model. The evaluation checks how the real model behaves.
 
 ## Run the tests
 

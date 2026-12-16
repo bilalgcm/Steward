@@ -1,11 +1,11 @@
-"""Long-term memory: what Jarvis remembers from one session to the next.
+"""Long-term memory: what Steward remembers from one session to the next.
 
 The memory is one small text file, memory.md in the repo root, with one fact per line.
 chat.py puts the whole file into the instructions on every call, so the model always
 "knows" it. The model adds and removes facts with the remember and forget tools.
 
-The vault holds the user's notes. The memory holds what Jarvis has learned about the user
-and about how they want Jarvis to work. memory.md is ignored by git: it is personal.
+The vault holds the user's notes. The memory holds what Steward has learned about the user
+and about how they want Steward to work. memory.md is ignored by git: it is personal.
 """
 
 from datetime import date

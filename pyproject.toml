@@ -1,0 +1,4 @@
+[tool.pytest.ini_options]
+# Lets the tests import the steward package when you run plain "pytest" from the repo root.
+pythonpath = ["."]
+testpaths = ["tests"]

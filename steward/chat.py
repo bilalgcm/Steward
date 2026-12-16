@@ -1,10 +1,12 @@
-"""Chat with Jarvis in the terminal.
+"""Chat with Steward in the terminal.
 
 The agent loop:
   1. Add the question to the history and send the whole history to the model.
   2. If the model asks for a tool, run the Python function and add the result to the history.
      If the tool would change a note, show the change and wait for a yes first.
   3. Repeat until the model answers in text.
+  4. A second agent, the checker, reviews the answer (see checker.py). If it finds a problem,
+     the first agent gets one retry.
 
 Two kinds of memory:
   - Short term: the history, a plain Python list that lives in this file. The server keeps
@@ -13,7 +15,7 @@ Two kinds of memory:
   - Long term: the facts in memory.md (see memory.py). They are put into the instructions
     on every call, so they are there in every session.
 
-Run from the repo root:  python -m jarvis.chat
+Run from the repo root:  python -m steward.chat
 Needs in .env: AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, AZURE_OPENAI_DEPLOYMENT
 """
 import json
@@ -26,8 +28,9 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from openai import OpenAI
 
-from jarvis.memory import memory_as_text
-from jarvis.tools import TOOL_SCHEMAS, TOOLS, WRITE_TOOLS, preview_change
+from steward import checker
+from steward.memory import memory_as_text
+from steward.tools import TOOL_SCHEMAS, TOOLS, WRITE_TOOLS, preview_change
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
@@ -37,6 +40,18 @@ API_KEY = os.getenv("AZURE_OPENAI_API_KEY")
 DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT")
 INSTRUCTIONS = (Path(__file__).parent / "instructions.md").read_text(encoding="utf-8")
 MAX_TOOL_ROUNDS = 5  # stop runaway loops
+# Messages our own code puts into the history all start with NOTE, so we can tell them
+# apart from what the user typed. They use the "user" role because that is what the API accepts.
+NOTE = "Note from the system, not from the user: "
+OUT_OF_ROUNDS = NOTE + (
+    "You have used all your tool rounds for this question. Do not call any more tools. "
+    "Answer now with what you have found, or say that the notes do not hold the answer."
+)
+CHECKER_FOUND = NOTE + (
+    "A checker reviewed your last answer and found this problem: {reason} "
+    "Write a corrected answer for the user. Use tools if you need to look again. "
+    "Do not mention the checker."
+)
 MAX_TURNS = 20  # how many questions, with their tool calls and answers, the history keeps
 
 _client = None  # made on first use, so the tests can import this file without a .env
@@ -53,7 +68,9 @@ def instructions():
 
 def is_question(item):
     """True for the items in the history that are something the user typed."""
-    return isinstance(item, dict) and item.get("role") == "user"
+    if not isinstance(item, dict) or item.get("role") != "user":
+        return False
+    return not item["content"].startswith(NOTE)
 
 
 def trim(history):
@@ -66,8 +83,10 @@ def trim(history):
         del history[: starts[-MAX_TURNS]]
 
 
-def call_model(history):
+def call_model(history, system=None, tools=TOOL_SCHEMAS):
     """Send the history to the model and return its reply in our own format.
+
+    system and tools are only given by the checker, which has its own instructions and no tools.
 
     This is the only function that knows which provider we use. To swap provider,
     rewrite this function and keep the return value the same:
@@ -79,8 +98,9 @@ def call_model(history):
     global _client
     if _client is None:
         _client = OpenAI(base_url=f"{ENDPOINT}/openai/v1/", api_key=API_KEY)
+    extra = {"tools": tools} if tools else {}
     response = _client.responses.create(
-        model=DEPLOYMENT, instructions=instructions(), tools=TOOL_SCHEMAS, input=history,
+        model=DEPLOYMENT, instructions=system or instructions(), input=history, **extra,
     )
     tool_calls = [
         {"call_id": item.call_id, "name": item.name, "arguments": item.arguments}
@@ -91,7 +111,7 @@ def call_model(history):
 
 def ask_user(preview):
     """Show a proposed change in the terminal and return True only if the user types y or yes."""
-    print("\n  Jarvis wants to make this change:\n")
+    print("\n  Steward wants to make this change:\n")
     for line in preview.splitlines():
         print(f"    {line}")
     return input("\n  Apply it? [y/N] ").strip().lower() in {"y", "yes"}
@@ -121,11 +141,8 @@ def run_tool(call, approve=ask_user):
     return json.dumps(result, ensure_ascii=False)
 
 
-def answer(history, question, model=None, approve=ask_user):
-    """One user turn: may involve several tool rounds. Adds everything to history."""
-    model = model or call_model
-    history.append({"role": "user", "content": question})
-    trim(history)
+def work(history, model, approve):
+    """The maker: call the model and run tools until it answers in text. Returns the answer."""
     for _ in range(MAX_TOOL_ROUNDS):
         reply = model(history)
         history.extend(reply["items"])
@@ -135,10 +152,48 @@ def answer(history, question, model=None, approve=ask_user):
             history.append(
                 {"type": "function_call_output", "call_id": call["call_id"], "output": run_tool(call, approve)}
             )
-    # Out of rounds. Say so in the history too, so the next question starts from a clean state.
+    # Out of rounds. Give the model one last call to answer with what it has found so far.
+    history.append({"role": "user", "content": OUT_OF_ROUNDS})
+    reply = model(history)
+    if not reply["tool_calls"]:
+        history.extend(reply["items"])
+        return reply["text"]
+    # It asked for a tool again. Give up, and say so in the history too, so the next
+    # question starts from a clean state.
     text = f"I stopped after {MAX_TOOL_ROUNDS} tool rounds without reaching an answer."
     history.append({"role": "assistant", "content": text})
     return text
+
+
+def answer(history, question, model=None, approve=ask_user, check=None):
+    """One user turn. The maker answers, and if check is given, the checker reviews the answer.
+
+    check is a function (question, answer, evidence) -> {"verdict", "reason"}, normally
+    checker.review. Without it the maker's first answer is returned as it is.
+    """
+    model = model or call_model
+    history.append({"role": "user", "content": question})
+    trim(history)
+    start = len(history) - 1  # where this turn begins, after trimming
+    text = work(history, model, approve)
+    if check is None:
+        return text
+
+    verdict = check(question, text, checker.gather_evidence(history[start:]))
+    if verdict["verdict"] == "ok":
+        print("  [checker] ok")
+        return text
+
+    # The checker found a problem. Tell the maker what, and let it try once more.
+    print(f"  [checker] problem: {verdict['reason']}")
+    history.append({"role": "user", "content": CHECKER_FOUND.format(reason=verdict["reason"])})
+    text = work(history, model, approve)
+    verdict = check(question, text, checker.gather_evidence(history[start:]))
+    if verdict["verdict"] == "ok":
+        print("  [checker] ok after one retry")
+        return text
+    print(f"  [checker] still a problem: {verdict['reason']}")
+    return f"{text}\n\n(The checker could not confirm this answer: {verdict['reason']})"
 
 
 def main():
@@ -147,7 +202,7 @@ def main():
     if missing:
         sys.exit(f"Missing in .env: {', '.join(missing)}")
 
-    print("Jarvis. Ask about the notes in the demo vault, or ask for a change. Type 'exit' to quit.\n")
+    print("Steward. Ask about the notes in the demo vault, or ask for a change. Type 'exit' to quit.\n")
     history = []  # the whole conversation: questions, tool calls, tool results, answers
     while True:
         try:
@@ -158,7 +213,7 @@ def main():
             break
         if not question:
             continue
-        print(f"\nJarvis: {answer(history, question)}\n")
+        print(f"\nSteward: {answer(history, question, check=checker.review)}\n")
 
 
 if __name__ == "__main__":

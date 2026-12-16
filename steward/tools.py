@@ -12,7 +12,7 @@ for a yes before it runs any of those. There is no tool that deletes a note.
 import difflib
 from pathlib import Path
 
-from jarvis.memory import forget, remember
+from steward.memory import forget, remember
 
 # The vault the agent works on. Always the demo vault in this repo.
 VAULT = Path(__file__).resolve().parent.parent / "demo_vault"
