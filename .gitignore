@@ -1,4 +1,5 @@
 .env
+memory.md
 .venv/
 __pycache__/
 *.pyc

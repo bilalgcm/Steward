@@ -10,6 +10,8 @@ Milestone 1 is done: the agent answers questions from the demo vault with three 
 
 Milestone 2 is written: three write tools (create a note, add to a note, replace text in a note). The agent shows each change as a diff and writes nothing until I type `y`. A no goes back to the model as the tool result.
 
+Milestone 3 is written: memory. Short term is the message history of the session, cut to the newest 20 questions. Long term is `memory.md`, a small file of facts that Jarvis adds to with `remember`, cleans up with `forget`, and gets back in its instructions in every session.
+
 ## Roadmap
 
 Each milestone ships on its own.
@@ -27,6 +29,7 @@ Each milestone ships on its own.
 jarvis/
   chat.py          the agent loop (terminal)
   tools.py         the tools the agent can call
+  memory.py        long-term memory, kept in memory.md
   instructions.md  the system prompt
 demo_vault/        fake notes the agent works on
 tests/             tests the tools have to pass

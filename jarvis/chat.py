@@ -6,8 +6,12 @@ The agent loop:
      If the tool would change a note, show the change and wait for a yes first.
   3. Repeat until the model answers in text.
 
-The history is a plain Python list that lives in this file. The server keeps nothing for us:
-every call sends the full list again.
+Two kinds of memory:
+  - Short term: the history, a plain Python list that lives in this file. The server keeps
+    nothing for us: every call sends the list again. It is gone when the chat ends, and only
+    the newest MAX_TURNS questions are kept.
+  - Long term: the facts in memory.md (see memory.py). They are put into the instructions
+    on every call, so they are there in every session.
 
 Run from the repo root:  python -m jarvis.chat
 Needs in .env: AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, AZURE_OPENAI_DEPLOYMENT
@@ -22,6 +26,7 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from openai import OpenAI
 
+from jarvis.memory import memory_as_text
 from jarvis.tools import TOOL_SCHEMAS, TOOLS, WRITE_TOOLS, preview_change
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,14 +37,33 @@ API_KEY = os.getenv("AZURE_OPENAI_API_KEY")
 DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT")
 INSTRUCTIONS = (Path(__file__).parent / "instructions.md").read_text(encoding="utf-8")
 MAX_TOOL_ROUNDS = 5  # stop runaway loops
+MAX_TURNS = 20  # how many questions, with their tool calls and answers, the history keeps
 
 _client = None  # made on first use, so the tests can import this file without a .env
 
 
 def instructions():
-    """The model has no clock, so we tell it today's date on every call."""
+    """The fixed instructions, plus the two things that change: the long-term memory and the clock."""
     now = datetime.now(ZoneInfo("Europe/Oslo"))
-    return f"{INSTRUCTIONS}\nCurrent date and time in Oslo: {now:%A %Y-%m-%d %H:%M}."
+    return (
+        f"{INSTRUCTIONS}\n{memory_as_text()}\n\n"
+        f"Current date and time in Oslo: {now:%A %Y-%m-%d %H:%M}."
+    )
+
+
+def is_question(item):
+    """True for the items in the history that are something the user typed."""
+    return isinstance(item, dict) and item.get("role") == "user"
+
+
+def trim(history):
+    """Keep only the newest MAX_TURNS turns. A turn is one question and everything that followed it.
+
+    We always cut right before a question, so a tool call is never separated from its result.
+    """
+    starts = [index for index, item in enumerate(history) if is_question(item)]
+    if len(starts) > MAX_TURNS:
+        del history[: starts[-MAX_TURNS]]
 
 
 def call_model(history):
@@ -101,6 +125,7 @@ def answer(history, question, model=None, approve=ask_user):
     """One user turn: may involve several tool rounds. Adds everything to history."""
     model = model or call_model
     history.append({"role": "user", "content": question})
+    trim(history)
     for _ in range(MAX_TOOL_ROUNDS):
         reply = model(history)
         history.extend(reply["items"])

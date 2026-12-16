@@ -2,6 +2,7 @@
 
 Read-only tools (milestone 1): read_note, list_notes, search_notes.
 Write tools (milestone 2): create_note, append_to_note, replace_in_note.
+Memory tools (milestone 3): remember, forget. The functions live in memory.py.
 
 TOOL_SCHEMAS describes them to the model, TOOLS maps each name to its function.
 WRITE_TOOLS names the ones that change the vault. The loop in chat.py asks the user
@@ -10,6 +11,8 @@ for a yes before it runs any of those. There is no tool that deletes a note.
 
 import difflib
 from pathlib import Path
+
+from jarvis.memory import forget, remember
 
 # The vault the agent works on. Always the demo vault in this repo.
 VAULT = Path(__file__).resolve().parent.parent / "demo_vault"
@@ -241,6 +244,39 @@ TOOL_SCHEMAS = [
             "additionalProperties": False,
         },
     },
+    {
+        "type": "function",
+        "name": "remember",
+        "description": (
+            "Save one short fact to your long-term memory, so you still know it in later sessions. "
+            "Use it for things about the user and how they want you to work, not for things that "
+            "belong in a note."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "fact": {"type": "string", "description": "One fact in one short sentence"}
+            },
+            "required": ["fact"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "type": "function",
+        "name": "forget",
+        "description": "Remove one fact from your long-term memory, when it is wrong or out of date.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "fact": {
+                    "type": "string",
+                    "description": "The exact text of the remembered fact, without the date in front",
+                }
+            },
+            "required": ["fact"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 TOOLS = {
@@ -250,6 +286,8 @@ TOOLS = {
     "create_note": create_note,
     "append_to_note": append_to_note,
     "replace_in_note": replace_in_note,
+    "remember": remember,
+    "forget": forget,
 }
 
 # The tools that change the vault. chat.py asks the user before it runs one of these.
