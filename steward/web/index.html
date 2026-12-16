@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steward</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --accent: #2f6fed; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  #status { color: #888; font-size: 14px; min-height: 1.5em; }
+  #log { margin: 16px 0; display: flex; flex-direction: column; gap: 10px; }
+  .msg { padding: 10px 14px; border-radius: 12px; max-width: 85%; white-space: pre-wrap; }
+  .you { align-self: flex-end; background: var(--accent); color: white; }
+  .steward { align-self: flex-start; border: 1px solid var(--line); }
+  .error { align-self: flex-start; border: 1px solid #c33; color: #c33; }
+  #approval { border: 2px solid var(--accent); border-radius: 12px; padding: 12px 14px; margin: 16px 0; }
+  #approval pre { overflow-x: auto; font-size: 13px; margin: 8px 0 12px; }
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #talk { background: var(--accent); color: white; border: none; min-width: 150px; }
+  #talk.recording { background: #c33; }
+  #text { flex: 1; min-width: 180px; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); }
+  .settings { margin-top: 14px; font-size: 14px; color: #888; display: flex; gap: 16px; flex-wrap: wrap; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Steward</h1>
+<div id="status">Starting...</div>
+
+<div id="log"></div>
+
+<div id="approval" hidden>
+  <strong>Steward wants to make this change:</strong>
+  <pre id="preview"></pre>
+  <div class="controls">
+    <button id="yes">Yes, apply it</button>
+    <button id="no">No</button>
+    <span style="font-size:14px;color:#888">or say "ja" or "nei"</span>
+  </div>
+</div>
+
+<div class="controls">
+  <button id="talk" disabled>Start talking</button>
+  <input id="text" placeholder="or type here and press Enter" autocomplete="off">
+</div>
+
+<div class="settings">
+  <label>Language
+    <select id="language">
+      <option value="no">Norsk</option>
+      <option value="en">English</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="speak"> Read answers aloud</label>
+</div>
+
+<script type="module">
+// The speech model runs here in the browser, with Transformers.js.
+import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4";
+
+const TOKEN = "__TOKEN__";                         // filled in by server.py
+const SPEECH_MODEL = "bilalgcm/nb-whisper-small-onnx";
+const SAMPLE_RATE = 16000;                         // what Whisper expects
+
+const $ = (id) => document.getElementById(id);
+const status = (text) => { $("status").textContent = text; };
+
+let transcriber = null;     // the speech-to-text model, once it is loaded
+let recorder = null;        // set while we are recording
+let waitingForApproval = false;
+let busy = false;           // true while Steward is working on something
+
+// ---------- speech to text ----------
+
+// This is the only function that knows which speech model we use.
+// To swap model, change this function and keep the result: audio in, text out.
+async function transcribe(audio) {
+  const result = await transcriber(audio, { language: $("language").value, task: "transcribe" });
+  return result.text.trim();
+}
+
+async function loadSpeechModel() {
+  const device = navigator.gpu ? "webgpu" : "wasm";
+  status(`Loading the speech model (${device}). The first time takes a while...`);
+  try {
+    transcriber = await pipeline("automatic-speech-recognition", SPEECH_MODEL, {
+      device, dtype: "fp32",
+      progress_callback: (p) => {
+        if (p.status === "progress" && p.total) status(`Loading the speech model: ${Math.round(100 * p.loaded / p.total)}%`);
+      },
+    });
+    $("talk").disabled = false;
+    status("Ready. Press Start talking, or type.");
+  } catch (error) {
+    console.error(error);
+    status("The speech model could not be loaded. You can still type. Details are in the browser console.");
+  }
+}
+
+async function startRecording() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (event) => chunks.push(event.data);
+  recorder.onstop = async () => {
+    stream.getTracks().forEach((track) => track.stop());
+    recorder = null;
+    $("talk").classList.remove("recording");
+    $("talk").textContent = "Start talking";
+    $("talk").disabled = true;
+    try {
+      status("Turning speech into text...");
+      // Decode the recording and resample it to 16 kHz mono, which is what the model takes.
+      const context = new AudioContext({ sampleRate: SAMPLE_RATE });
+      const decoded = await context.decodeAudioData(await new Blob(chunks).arrayBuffer());
+      await context.close();
+      const text = await transcribe(decoded.getChannelData(0));
+      if (text) await heard(text);
+      else status("I did not hear anything. Try again.");
+    } catch (error) {
+      console.error(error);
+      status("Could not turn that into text. Details are in the browser console.");
+    }
+    $("talk").disabled = false;
+  };
+  recorder.start();
+  speechSynthesis.cancel();   // stop talking when the user starts
+  $("talk").classList.add("recording");
+  $("talk").textContent = "Stop";
+  status("Listening...");
+}
+
+// What was said is either an answer to "apply this change?" or a new question.
+async function heard(text) {
+  if (waitingForApproval) {
+    const word = text.toLowerCase().replace(/[^a-zæøå ]/g, "").trim().split(" ")[0];
+    if (["ja", "jepp", "jada", "yes", "yep", "ok"].includes(word)) return decide(true);
+    if (["nei", "no", "nope"].includes(word)) return decide(false);
+    status(`I heard "${text}". Say "ja" or "nei", or use the buttons.`);
+    return;
+  }
+  await ask(text);
+}
+
+// ---------- text to speech ----------
+
+function say(text) {
+  if (!$("speak").checked) return;
+  const language = $("language").value === "no" ? "nb" : "en";
+  // Take out what should not be read aloud: Markdown marks and note links.
+  const clean = text.replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/[*_`#>|]/g, "");
+  const utterance = new SpeechSynthesisUtterance(clean);
+  const voices = speechSynthesis.getVoices();
+  const voice = voices.find((v) => v.lang.toLowerCase().startsWith(language))
+             || voices.find((v) => language === "nb" && v.lang.toLowerCase().startsWith("no"));
+  if (voice) utterance.voice = voice;
+  utterance.lang = voice ? voice.lang : (language === "nb" ? "nb-NO" : "en-US");
+  speechSynthesis.cancel();
+  speechSynthesis.speak(utterance);
+}
+
+// ---------- talking to the server ----------
+
+async function post(path, body) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Steward-Token": TOKEN },
+    body: JSON.stringify(body),
+  });
+  return response.json();
+}
+
+function show(kind, text) {
+  const bubble = document.createElement("div");
+  bubble.className = `msg ${kind}`;
+  bubble.textContent = text;
+  $("log").append(bubble);
+  bubble.scrollIntoView({ behavior: "smooth", block: "end" });
+}
+
+// The server answers every call with an answer, an approval request or an error.
+function handle(reply) {
+  waitingForApproval = reply.type === "approval";
+  $("approval").hidden = !waitingForApproval;
+  if (reply.type === "approval") {
+    $("preview").textContent = reply.preview;
+    status("Waiting for your yes or no.");
+    say($("language").value === "no" ? "Jeg vil endre et notat. Skal jeg gjøre det?" : "I want to change a note. Should I?");
+  } else if (reply.type === "answer") {
+    show("steward", reply.text);
+    status("Ready.");
+    say(reply.text);
+  } else {
+    show("error", reply.text || "Something went wrong.");
+    status("Ready.");
+  }
+}
+
+async function send(path, body) {
+  if (busy) return;
+  busy = true;
+  status("Steward is working...");
+  try {
+    handle(await post(path, body));
+  } catch (error) {
+    console.error(error);
+    handle({ type: "error", text: "Could not reach the server. Is python -m steward.server still running?" });
+  }
+  busy = false;
+}
+
+async function ask(question) {
+  show("you", question);
+  await send("/ask", { question });
+}
+
+async function decide(yes) {
+  show("you", yes ? "Yes" : "No");
+  $("approval").hidden = true;
+  await send("/approve", { yes });
+}
+
+// ---------- buttons ----------
+
+$("talk").onclick = () => (recorder ? recorder.stop() : startRecording().catch((error) => {
+  console.error(error);
+  status("No access to the microphone. Allow it in the browser and try again.");
+}));
+$("yes").onclick = () => decide(true);
+$("no").onclick = () => decide(false);
+$("text").onkeydown = (event) => {
+  if (event.key !== "Enter" || !$("text").value.trim() || waitingForApproval) return;
+  const question = $("text").value.trim();
+  $("text").value = "";
+  ask(question);
+};
+
+speechSynthesis.getVoices();   // some browsers only fill the voice list after the first call
+loadSpeechModel();
+</script>
+</body>
+</html>

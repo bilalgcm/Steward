@@ -54,6 +54,8 @@ CHECKER_FOUND = NOTE + (
 )
 MAX_TURNS = 20  # how many questions, with their tool calls and answers, the history keeps
 
+EXTRA_INSTRUCTIONS = ""  # server.py sets this when the user talks instead of types
+
 _client = None  # made on first use, so the tests can import this file without a .env
 
 
@@ -61,7 +63,7 @@ def instructions():
     """The fixed instructions, plus the two things that change: the long-term memory and the clock."""
     now = datetime.now(ZoneInfo("Europe/Oslo"))
     return (
-        f"{INSTRUCTIONS}\n{memory_as_text()}\n\n"
+        f"{INSTRUCTIONS}\n{EXTRA_INSTRUCTIONS}\n\n{memory_as_text()}\n\n"
         f"Current date and time in Oslo: {now:%A %Y-%m-%d %H:%M}."
     )
 
