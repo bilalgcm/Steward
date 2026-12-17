@@ -14,6 +14,7 @@
   .you { align-self: flex-end; background: var(--accent); color: white; }
   .steward { align-self: flex-start; border: 1px solid var(--line); }
   .error { align-self: flex-start; border: 1px solid #c33; color: #c33; }
+  .warning { align-self: flex-start; border: 1px dashed #b80; color: #b80; font-size: 14px; }
   #approval { border: 2px solid var(--accent); border-radius: 12px; padding: 12px 14px; margin: 16px 0; }
   #approval pre { overflow-x: auto; font-size: 13px; margin: 8px 0 12px; }
   .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -345,6 +346,8 @@ function handle(reply) {
     return say($("language").value === "no" ? "Jeg vil endre et notat. Skal jeg gjøre det?" : "I want to change a note. Should I?");
   } else if (reply.type === "answer") {
     show("steward", reply.text);
+    // The checker's doubt is shown but never read aloud.
+    if (reply.warning) show("warning", `The checker could not confirm this answer: ${reply.warning}`);
     status("Ready.");
     return say(reply.text);
   } else {

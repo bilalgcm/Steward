@@ -70,6 +70,23 @@ Ask something the demo vault can answer, for example "When is the half marathon?
 
 To try a change, ask for one, for example "Add to the half marathon note that I ran 18 km today". Steward shows the change and waits for `y`.
 
+## Use it on your own vault
+
+By default everything runs on the demo vault. To point Steward at a real Obsidian vault, add its folder to `.env`:
+
+```
+STEWARD_VAULT=~/path/to/your/vault
+```
+
+The terminal chat and the voice page print which vault they are working on when they start.
+
+- The path lives only in `.env`, which git ignores. No real note is ever part of this repo.
+- A folder named `Private` is off limits: the tools refuse to list, search, read or change it. `STEWARD_HIDDEN=Private,Journal` changes which folders that covers. Folders that start with a dot, such as `.obsidian`, are always off limits.
+- If the vault has a `CLAUDE.md` in its root, Steward follows the rules in it.
+- Every change to a note still waits for a yes, and there is no tool that deletes a note.
+- The tests and the evaluation always use the demo vault.
+- The text of the notes Steward reads is sent to the model provider, and spoken answers to the speech provider.
+
 ## Talk to it
 
 ```

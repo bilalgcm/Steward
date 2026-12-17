@@ -12,7 +12,8 @@ The page and the server talk with two calls:
   POST /approve  {"yes": true}         the answer to "Apply this change?"
   POST /speak    {"text": "...", "language": "no"}   returns MP3 audio (see speech.py)
 The first two return one of:
-  {"type": "answer",   "text": "..."}     Steward is done
+  {"type": "answer",   "text": "..."}     Steward is done. May also carry "warning": what the
+                                          checker could not confirm. Shown, never read aloud.
   {"type": "approval", "preview": "..."}  Steward wants to change a note and waits for a yes
   {"type": "error",    "text": "..."}
 
@@ -28,7 +29,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from steward import chat, checker, speech
+from steward import chat, checker, speech, tools
 
 HOST, PORT = "127.0.0.1", 8765  # 127.0.0.1 means only this machine can reach the server
 WEB = Path(__file__).parent / "web"
@@ -78,8 +79,12 @@ class Session:
 
     def _work(self, question):
         try:
-            text = chat.answer(self.history, question, model=self.model, approve=self._approve, check=self.check)
+            warnings = []
+            text = chat.answer(self.history, question, model=self.model, approve=self._approve,
+                               check=self.check, warnings=warnings)
             result = {"type": "answer", "text": text}
+            if warnings:
+                result["warning"] = warnings[0]
         except Exception as exc:
             result = {"type": "error", "text": f"{type(exc).__name__}: {exc}"}
         self.busy.release()
@@ -152,11 +157,15 @@ def main():
     if missing:
         sys.exit(f"Missing in .env: {', '.join(missing)}")
 
+    if tools.vault_problem():
+        sys.exit(tools.vault_problem())
+
     chat.EXTRA_INSTRUCTIONS = VOICE_INSTRUCTIONS
     check = None if "--no-checker" in sys.argv else checker.review
     server = ThreadingHTTPServer((HOST, PORT), make_handler(Session(check=check), secrets.token_urlsafe(16)))
     url = f"http://{HOST}:{PORT}"
     print(f"Steward is listening at {url}  (Ctrl+C to stop)")
+    print(tools.describe_vault())
     print("Spoken answers: " + ("Azure neural voice" if speech.is_configured()
                                 else "off (no AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in .env)"))
     webbrowser.open(url)

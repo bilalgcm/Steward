@@ -15,7 +15,8 @@ In the four list fields, an entry is either one text or a list of alternatives w
 is enough: ["May 8", "8 May"] passes on either. Text is compared without regard to case.
 
 Every case starts fresh: an empty history, an empty memory and its own copy of the demo vault.
-So nothing here changes the real demo vault or the real memory.md.
+So nothing here changes the real demo vault or the real memory.md. The evaluation always uses
+the demo vault, also when .env points the chat at another vault.
 
 Run from the repo root:  python -m steward.evaluate
 Run some cases only:     python -m steward.evaluate race-date roof-split
@@ -52,7 +53,7 @@ def sandbox():
     with tempfile.TemporaryDirectory() as folder:
         # resolve() because the tools compare real paths, and the temp folder can be a link on macOS
         tools.VAULT = Path(folder).resolve() / "vault"
-        shutil.copytree(real_vault, tools.VAULT)
+        shutil.copytree(tools.DEMO_VAULT, tools.VAULT)
         memory.MEMORY_FILE = Path(folder) / "memory.md"
         try:
             yield

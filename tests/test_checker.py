@@ -140,6 +140,34 @@ def test_problem_gives_the_maker_one_retry():
     assert note["content"].startswith(NOTE) and not is_question(note)
 
 
+def test_the_warning_can_be_kept_apart_from_the_answer():
+    check = fake_check(PROBLEM, PROBLEM)
+    warnings = []
+    text = answer([], "When?", maker(text_reply("On May 9."), text_reply("On May 10.")), check=check, warnings=warnings)
+    assert text == "On May 10."  # nothing added, so nothing odd is read aloud
+    assert warnings == [PROBLEM["reason"]]
+
+
+def test_checker_sees_notes_read_earlier_in_the_conversation():
+    """A follow-up question is often answered from a note that was read one question ago."""
+    check = fake_check(OK, OK)
+    history = []
+    first = maker(tool_reply("read_note", {"path": "Projects/Half marathon.md"}), text_reply("On May 8."))
+    answer(history, "When is the race?", first, check=check)
+    answer(history, "And what is my goal time?", maker(text_reply("Under 1:55.")), check=check)
+    assert "1:55" in check.seen[1]["evidence"]  # the note from the first question is still evidence
+
+
+def test_too_much_evidence_drops_the_oldest_results():
+    history = []
+    for number in range(30):
+        history.append({"type": "function_call", "call_id": f"c{number}", "name": "read_note", "arguments": f"{number}"})
+        history.append({"type": "function_call_output", "call_id": f"c{number}", "output": f"result {number} " + "x" * 3000})
+    evidence = checker.gather_evidence(history)
+    assert len(evidence) < checker.MAX_EVIDENCE_LENGTH + 1000
+    assert "result 29 " in evidence and "result 0 " not in evidence
+
+
 def test_two_problems_returns_the_answer_with_a_warning():
     check = fake_check(PROBLEM, PROBLEM)
     text = answer([], "When?", maker(text_reply("On May 9."), text_reply("On May 10.")), check=check)

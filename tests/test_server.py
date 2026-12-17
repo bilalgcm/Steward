@@ -53,6 +53,12 @@ def test_the_conversation_is_remembered_between_questions():
     assert [item["content"] for item in session.history if item.get("role") == "user"] == ["First", "Second"]
 
 
+def test_a_checker_doubt_comes_apart_from_the_answer():
+    doubt = {"verdict": "problem", "reason": "Not in the notes."}
+    session = server.Session(model=says("First try", "Second try"), check=lambda q, a, e: doubt)
+    assert session.ask("Hi") == {"type": "answer", "text": "Second try", "warning": "Not in the notes."}
+
+
 def test_empty_question_is_an_error():
     assert server.Session(model=says("x")).ask("   ")["type"] == "error"
 

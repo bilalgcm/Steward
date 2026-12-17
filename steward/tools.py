@@ -7,15 +7,63 @@ Memory tools (milestone 3): remember, forget. The functions live in memory.py.
 TOOL_SCHEMAS describes them to the model, TOOLS maps each name to its function.
 WRITE_TOOLS names the ones that change the vault. The loop in chat.py asks the user
 for a yes before it runs any of those. There is no tool that deletes a note.
+
+Which vault: the demo vault in this repo, unless .env names another one:
+  STEWARD_VAULT    the folder of the vault to work on, for example ~/Documents/MyVault
+  STEWARD_HIDDEN   folder names the agent may never read or change, separated by commas.
+                   Default: Private
+The path of a real vault lives only in .env, which git ignores, so it never reaches the repo.
 """
 
 import difflib
+import os
 from pathlib import Path
+
+from dotenv import load_dotenv
 
 from steward.memory import forget, remember
 
-# The vault the agent works on. Always the demo vault in this repo.
-VAULT = Path(__file__).resolve().parent.parent / "demo_vault"
+ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
+
+DEMO_VAULT = ROOT / "demo_vault"
+
+
+def resolve_vault(setting):
+    """Turn the STEWARD_VAULT setting into a folder. Empty means the demo vault."""
+    setting = (setting or "").strip()
+    return Path(os.path.expanduser(setting)).resolve() if setting else DEMO_VAULT
+
+
+def parse_hidden(setting):
+    """Turn the STEWARD_HIDDEN setting into a set of folder names, in lower case."""
+    return {name.strip().lower() for name in setting.split(",") if name.strip()}
+
+
+# The vault the agent works on, and the folders in it that are off limits.
+VAULT = resolve_vault(os.getenv("STEWARD_VAULT"))
+HIDDEN = parse_hidden(os.getenv("STEWARD_HIDDEN", "Private"))
+
+
+def vault_problem():
+    """A message if the vault setting cannot be used, else None. The chat checks this at start."""
+    if not VAULT.is_dir():
+        return f"STEWARD_VAULT in .env points to a folder that does not exist: {VAULT}"
+    return None
+
+
+def describe_vault():
+    """One line for the terminal, so it is always clear which notes the agent is working on."""
+    if VAULT == DEMO_VAULT:
+        return "Vault: the demo vault"
+    hidden = ", ".join(sorted(HIDDEN)) or "none"
+    return f"Vault: {VAULT}  (your own notes. Off limits: {hidden})"
+
+
+def is_hidden(relative: Path) -> bool:
+    """True for a path the agent may not touch: a hidden folder such as Private, or anything
+    whose name starts with a dot, such as .obsidian and .git."""
+    return any(part.startswith(".") or part.lower() in HIDDEN for part in relative.parts)
 
 MAX_MATCHES = 50  # keeps a search result small enough to send to the model
 
@@ -26,6 +74,8 @@ def _inside_vault(path: str) -> Path:
     full = (VAULT / path).resolve()
     if not full.is_relative_to(VAULT):
         raise ValueError(f"Path is outside the vault: {path!r}")
+    if is_hidden(full.relative_to(VAULT)):
+        raise PermissionError(f"This part of the vault is off limits to you: {path!r}")
     return full
 
 
@@ -50,7 +100,8 @@ def list_notes(folder: str = "") -> list[str]:
     root = _inside_vault(folder)
     if not root.is_dir():
         raise FileNotFoundError(f"No such folder: {folder!r}")
-    return sorted(p.relative_to(VAULT).as_posix() for p in root.rglob("*.md"))
+    notes = (p.relative_to(VAULT) for p in root.rglob("*.md"))
+    return sorted(note.as_posix() for note in notes if not is_hidden(note))
 
 
 def search_notes(query: str) -> list[dict]:

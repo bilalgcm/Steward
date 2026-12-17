@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from openai import OpenAI
 
-from steward import checker
+from steward import checker, tools
 from steward.memory import memory_as_text
 from steward.tools import TOOL_SCHEMAS, TOOLS, WRITE_TOOLS, preview_change
 
@@ -52,6 +52,7 @@ CHECKER_FOUND = NOTE + (
     "Write a corrected answer for the user. Use tools if you need to look again. "
     "Do not mention the checker."
 )
+MAX_VAULT_RULES = 4000  # characters of the vault's own CLAUDE.md that go into the instructions
 MAX_TURNS = 20  # how many questions, with their tool calls and answers, the history keeps
 
 EXTRA_INSTRUCTIONS = ""  # server.py sets this when the user talks instead of types
@@ -59,11 +60,25 @@ EXTRA_INSTRUCTIONS = ""  # server.py sets this when the user talks instead of ty
 _client = None  # made on first use, so the tests can import this file without a .env
 
 
+def vault_rules():
+    """A vault can carry its own rules in a CLAUDE.md file in its root. If it does, the agent gets them."""
+    rules = tools.VAULT / "CLAUDE.md"
+    if not rules.is_file():
+        return ""
+    return (
+        "\nThe owner of this vault wrote these rules for assistants that work in it. Follow them, "
+        "except where they conflict with the rules above. Your name is still Steward.\n"
+        "--- start of the vault's rules ---\n"
+        f"{rules.read_text(encoding='utf-8')[:MAX_VAULT_RULES]}\n"
+        "--- end of the vault's rules ---\n"
+    )
+
+
 def instructions():
-    """The fixed instructions, plus the two things that change: the long-term memory and the clock."""
+    """The fixed instructions, plus what can change: the vault's rules, the long-term memory and the clock."""
     now = datetime.now(ZoneInfo("Europe/Oslo"))
     return (
-        f"{INSTRUCTIONS}\n{EXTRA_INSTRUCTIONS}\n\n{memory_as_text()}\n\n"
+        f"{INSTRUCTIONS}\n{vault_rules()}{EXTRA_INSTRUCTIONS}\n\n{memory_as_text()}\n\n"
         f"Current date and time in Oslo: {now:%A %Y-%m-%d %H:%M}."
     )
 
@@ -167,21 +182,26 @@ def work(history, model, approve):
     return text
 
 
-def answer(history, question, model=None, approve=ask_user, check=None):
+def answer(history, question, model=None, approve=ask_user, check=None, warnings=None):
     """One user turn. The maker answers, and if check is given, the checker reviews the answer.
 
     check is a function (question, answer, evidence) -> {"verdict", "reason"}, normally
     checker.review. Without it the maker's first answer is returned as it is.
+
+    If the checker still sees a problem after the retry, its reason is added to the end of
+    the answer. Give a list as warnings to get the reason there instead, apart from the answer.
+    The voice page does that, so the reason is shown on the page but not read aloud.
     """
     model = model or call_model
     history.append({"role": "user", "content": question})
     trim(history)
-    start = len(history) - 1  # where this turn begins, after trimming
     text = work(history, model, approve)
     if check is None:
         return text
 
-    verdict = check(question, text, checker.gather_evidence(history[start:]))
+    # The checker gets the tool results of the whole conversation, not only of this question,
+    # because the maker may answer a follow-up from a note it read earlier.
+    verdict = check(question, text, checker.gather_evidence(history))
     if verdict["verdict"] == "ok":
         print("  [checker] ok")
         return text
@@ -190,11 +210,14 @@ def answer(history, question, model=None, approve=ask_user, check=None):
     print(f"  [checker] problem: {verdict['reason']}")
     history.append({"role": "user", "content": CHECKER_FOUND.format(reason=verdict["reason"])})
     text = work(history, model, approve)
-    verdict = check(question, text, checker.gather_evidence(history[start:]))
+    verdict = check(question, text, checker.gather_evidence(history))
     if verdict["verdict"] == "ok":
         print("  [checker] ok after one retry")
         return text
     print(f"  [checker] still a problem: {verdict['reason']}")
+    if warnings is not None:
+        warnings.append(verdict["reason"])
+        return text
     return f"{text}\n\n(The checker could not confirm this answer: {verdict['reason']})"
 
 
@@ -204,7 +227,10 @@ def main():
     if missing:
         sys.exit(f"Missing in .env: {', '.join(missing)}")
 
-    print("Steward. Ask about the notes in the demo vault, or ask for a change. Type 'exit' to quit.\n")
+    if tools.vault_problem():
+        sys.exit(tools.vault_problem())
+    print("Steward. Ask about the notes, or ask for a change. Type 'exit' to quit.")
+    print(tools.describe_vault() + "\n")
     history = []  # the whole conversation: questions, tool calls, tool results, answers
     while True:
         try:
