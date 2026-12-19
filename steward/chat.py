@@ -38,6 +38,9 @@ load_dotenv(ROOT / ".env")
 ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT", "").rstrip("/")
 API_KEY = os.getenv("AZURE_OPENAI_API_KEY")
 DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT")
+# How long the model thinks before it answers: minimal, low, medium or high. Higher is slower.
+# Low keeps a spoken conversation quick; medium was the model's default before.
+REASONING = os.getenv("STEWARD_REASONING", "low").strip() or None
 INSTRUCTIONS = (Path(__file__).parent / "instructions.md").read_text(encoding="utf-8")
 MAX_TOOL_ROUNDS = 5  # stop runaway loops
 # Messages our own code puts into the history all start with NOTE, so we can tell them
@@ -49,8 +52,8 @@ OUT_OF_ROUNDS = NOTE + (
 )
 CHECKER_FOUND = NOTE + (
     "A checker reviewed your last answer and found this problem: {reason} "
-    "Write a corrected answer for the user. Use tools if you need to look again. "
-    "Do not mention the checker."
+    "Write your whole answer to the user's question again, fixed, as if it were your first answer. "
+    "Use tools if you need to look again. Do not mention the checker, and do not call it a correction."
 )
 MAX_VAULT_RULES = 4000  # characters of the vault's own CLAUDE.md that go into the instructions
 MAX_TURNS = 20  # how many questions, with their tool calls and answers, the history keeps
@@ -116,6 +119,8 @@ def call_model(history, system=None, tools=TOOL_SCHEMAS):
     if _client is None:
         _client = OpenAI(base_url=f"{ENDPOINT}/openai/v1/", api_key=API_KEY)
     extra = {"tools": tools} if tools else {}
+    if REASONING:
+        extra["reasoning"] = {"effort": REASONING}
     response = _client.responses.create(
         model=DEPLOYMENT, instructions=system or instructions(), input=history, **extra,
     )

@@ -11,20 +11,26 @@ The page and the server talk with two calls:
   POST /ask      {"question": "..."}   a new question
   POST /approve  {"yes": true}         the answer to "Apply this change?"
   POST /speak    {"text": "...", "language": "no"}   returns MP3 audio (see speech.py)
+  POST /quit     {}                    turns the server off (the "Turn off Steward" button)
+  POST /graph    {}                    the notes and their links, drawn behind the page
 The first two return one of:
   {"type": "answer",   "text": "..."}     Steward is done. May also carry "warning": what the
                                           checker could not confirm. Shown, never read aloud.
+                                          "notes" lists the notes it read or changed for this
+                                          answer, so the page can light them up in the graph.
   {"type": "approval", "preview": "..."}  Steward wants to change a note and waits for a yes
   {"type": "error",    "text": "..."}
 
 Run from the repo root:  python -m steward.server
 Then the page opens at http://127.0.0.1:8765. Use Chrome. Add --no-checker for faster answers.
+Add --no-browser to start without opening a tab (the Steward app in mac/ opens its own window).
 """
 import json
 import queue
 import secrets
 import sys
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,12 +40,13 @@ from steward import chat, checker, speech, tools
 HOST, PORT = "127.0.0.1", 8765  # 127.0.0.1 means only this machine can reach the server
 WEB = Path(__file__).parent / "web"
 PAGE = WEB / "index.html"
-SCRIPTS = {"/vad.js"}  # the only other files the page may load from us
+SCRIPTS = {"/vad.js", "/graph.js"}  # the only other files the page may load from us
 APPROVAL_TIMEOUT = 300  # seconds to wait for a yes or no before the change counts as declined
 
 VOICE_INSTRUCTIONS = (
     "The user talks to you by voice and your answer is read aloud. Answer in one to three short "
-    "sentences. No lists, no Markdown, no file paths and no note links: say the name of a note instead. "
+    "sentences, or up to five when you give advice. No lists, no Markdown, no file paths and no note "
+    "links: say the name of a note instead. Do not use dashes. "
     "The question comes from speech recognition, so a name can be misspelled. Search for the closest match. "
     "The user may greet you or call you by another name, such as the name of your voice. They mean you: "
     "answer like a person would, without searching the notes for that name."
@@ -78,15 +85,17 @@ class Session:
         return self.events.get()
 
     def _work(self, question):
+        started = time.monotonic()
         try:
             warnings = []
             text = chat.answer(self.history, question, model=self.model, approve=self._approve,
                                check=self.check, warnings=warnings)
-            result = {"type": "answer", "text": text}
+            result = {"type": "answer", "text": text, "notes": notes_used(self.history, question)}
             if warnings:
                 result["warning"] = warnings[0]
         except Exception as exc:
             result = {"type": "error", "text": f"{type(exc).__name__}: {exc}"}
+        print(f"  [time] Steward answered in {time.monotonic() - started:.1f} s")
         self.busy.release()
         self.events.put(result)
 
@@ -99,6 +108,30 @@ class Session:
         except queue.Empty:
             self.waiting = False
             return False  # nobody answered: the safe choice is no
+
+
+NOTE_TOOLS = {"read_note", "create_note", "append_to_note", "replace_in_note"}
+
+
+def _field(item, key):
+    """History items are dicts or objects from the OpenAI library. Read a field from either."""
+    return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
+
+
+def notes_used(history, question):
+    """The notes Steward read or changed since the question was asked, in order, each once."""
+    notes = []
+    for item in reversed(history):
+        if _field(item, "role") == "user" and _field(item, "content") == question:
+            break
+        if _field(item, "type") == "function_call" and _field(item, "name") in NOTE_TOOLS:
+            try:
+                path = json.loads(_field(item, "arguments") or "{}").get("path")
+            except ValueError:
+                continue
+            if isinstance(path, str) and path not in notes:
+                notes.append(path)
+    return notes[::-1]
 
 
 def make_handler(session, token):
@@ -133,16 +166,31 @@ def make_handler(session, token):
             except ValueError:
                 return self._send(400, {"type": "error", "text": "The request is not valid JSON."})
             if self.path == "/ask":
+                if isinstance(body.get("speech_ms"), (int, float)):
+                    print(f"  [time] speech to text took {body['speech_ms'] / 1000:.1f} s ({str(body.get('speech_setup', ''))[:80]})")
                 return self._send(200, session.ask(body.get("question", "")))
             if self.path == "/approve":
                 return self._send(200, session.decide(body.get("yes", False)))
             if self.path == "/speak":
                 try:
+                    started = time.monotonic()
                     audio = speech.speak(str(body.get("text", "")), str(body.get("language", "no")))
+                    print(f"  [time] the voice took {time.monotonic() - started:.1f} s")
                 except Exception as exc:
                     print(f"  [speech] failed: {type(exc).__name__}: {exc}")
                     return self._send(502, {"type": "error", "text": "The voice is not available right now."})
                 return self._send(200, audio, "audio/mpeg")
+            if self.path == "/graph":
+                try:
+                    return self._send(200, tools.link_graph())
+                except Exception as exc:
+                    print(f"  [graph] failed: {type(exc).__name__}: {exc}")
+                    return self._send(200, {"nodes": [], "links": []})
+            if self.path == "/quit":
+                self._send(200, {"type": "bye"})
+                # shutdown() waits for the server loop to stop, so it has to run in its own thread
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
             self._send(404, {"type": "error", "text": "Not found."})
 
         def log_message(self, *args):  # keep the terminal for the [tool] and [checker] lines
@@ -168,9 +216,11 @@ def main():
     print(tools.describe_vault())
     print("Spoken answers: " + ("Azure neural voice" if speech.is_configured()
                                 else "off (no AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in .env)"))
-    webbrowser.open(url)
+    if "--no-browser" not in sys.argv:
+        webbrowser.open(url)
     try:
         server.serve_forever()
+        print("Turned off from the page.")
     except KeyboardInterrupt:
         print("\nStopped.")
 

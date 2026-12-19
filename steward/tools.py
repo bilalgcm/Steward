@@ -17,6 +17,7 @@ The path of a real vault lives only in .env, which git ignores, so it never reac
 
 import difflib
 import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -102,6 +103,35 @@ def list_notes(folder: str = "") -> list[str]:
         raise FileNotFoundError(f"No such folder: {folder!r}")
     notes = (p.relative_to(VAULT) for p in root.rglob("*.md"))
     return sorted(note.as_posix() for note in notes if not is_hidden(note))
+
+
+WIKILINK = re.compile(r"\[\[([^\]|#^]+)")  # [[Note]], [[Note|shown text]], [[Note#heading]]
+
+
+def link_graph() -> dict:
+    """The notes and the [[links]] between them, like Obsidian's graph view. For the voice page.
+
+    Returns {"nodes": [{"id": path, "name": note name}], "links": [[path, path], ...]}.
+    A link is matched the way Obsidian does it: by note name, or by path without .md.
+    Hidden folders are left out, like everywhere else, and so are links to notes that do not exist.
+    """
+    paths = list_notes()
+    by_name = {}
+    for path in paths:
+        by_name.setdefault(Path(path).stem.lower(), path)
+        by_name[path[:-3].lower()] = path
+    links = set()
+    for path in paths:
+        try:
+            text = (VAULT / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for target in WIKILINK.findall(text):
+            other = by_name.get(target.strip().lower().removesuffix(".md"))
+            if other and other != path:
+                links.add(tuple(sorted((path, other))))
+    return {"nodes": [{"id": path, "name": Path(path).stem} for path in paths],
+            "links": [list(link) for link in sorted(links)]}
 
 
 def search_notes(query: str) -> list[dict]:

@@ -6,3 +6,5 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 demo_vault/.obsidian/
+mac/Steward.log
+mac/.server-started

@@ -1,0 +1,53 @@
+#!/bin/bash
+# The Steward app: one click starts Steward and opens the voice page in its own window.
+#
+# 1. If the server is not running yet, start it in the background (python -m steward.server
+#    --no-browser) with the repo's .venv and .env. Its output goes to mac/Steward.log.
+# 2. Open the page as a Chrome app window: no tabs, no address bar.
+# The server stays on until "Turn off Steward" on the page, or until the Mac restarts.
+# Nothing listens to the microphone unless the page is open and you start talking.
+
+URL="http://127.0.0.1:8765"
+# This file is at mac/Steward.app/Contents/MacOS/Steward, so the repo is four folders up.
+REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
+PYTHON="$REPO/.venv/bin/python"
+LOG="$REPO/mac/Steward.log"  # ignored by git
+STAMP="$REPO/mac/.server-started"  # touched when we start the server; ignored by git
+
+alert() {
+  osascript -e "display alert \"Steward could not start\" message \"$1\"" >/dev/null
+  exit 1
+}
+
+running() { curl -s -o /dev/null --max-time 1 "$URL/"; }
+
+# A server that runs older code than what is in steward/ now (or that we did not start) is
+# stopped first, so a click always gives the newest Steward.
+if running && { [ ! -f "$STAMP" ] || [ -n "$(find "$REPO/steward" -newer "$STAMP" -type f ! -name '*.pyc' | head -1)" ]; }; then
+  echo "--- $(date): stopping an older Steward server ---" >> "$LOG"
+  lsof -ti tcp:8765 -sTCP:LISTEN | xargs kill 2>/dev/null
+  for _ in $(seq 1 20); do running || break; sleep 0.25; done
+fi
+
+if ! running; then
+  [ -x "$PYTHON" ] || alert "No .venv found in $REPO. Keep the app inside the jarvis-agent folder and drag it to the Dock from there."
+  cd "$REPO" || alert "Could not open $REPO."
+  echo "--- $(date) ---" >> "$LOG"
+  touch "$STAMP"
+  # A script app can be started in Intel mode (Rosetta), and the .venv packages are built for
+  # Apple chips, so ask for the native mode when the Mac has one.
+  ARCH=()
+  [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] && ARCH=(arch -arm64)
+  nohup "${ARCH[@]}" "$PYTHON" -u -m steward.server --no-browser >> "$LOG" 2>&1 &
+  for _ in $(seq 1 120); do  # wait up to 60 seconds
+    running && break
+    sleep 0.5
+  done
+  running || alert "See the details in mac/Steward.log in the jarvis-agent folder."
+fi
+
+if [ -d "/Applications/Google Chrome.app" ] || [ -d "$HOME/Applications/Google Chrome.app" ]; then
+  open -na "Google Chrome" --args --app="$URL"
+else
+  open "$URL"
+fi

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Steward</string>
+  <key>CFBundleDisplayName</key><string>Steward</string>
+  <key>CFBundleIdentifier</key><string>io.github.steward.launcher</string>
+  <key>CFBundleExecutable</key><string>Steward</string>
+  <key>CFBundleIconFile</key><string>Steward</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+</dict>
+</plist>

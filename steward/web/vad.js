@@ -19,9 +19,11 @@ export class SpeechDetector {
     maxMs = 25000,        // stop here at the latest: the speech model takes at most 30 seconds
     minThreshold = 0.012, // never count anything quieter than this as speech
     ratio = 3,            // speech must be this many times louder than the room
+    warmupMs = 0,         // only listen to the room this long at first, to learn how loud it is
   } = {}) {
-    Object.assign(this, { startMs, endMs, minSpeechMs, maxMs, minThreshold, ratio });
+    Object.assign(this, { startMs, endMs, minSpeechMs, maxMs, minThreshold, ratio, warmupMs });
     this.noise = minThreshold / ratio;  // how loud the room is when nobody talks, learned as we go
+    this.warmedMs = 0;
     this.reset();
   }
 
@@ -41,6 +43,11 @@ export class SpeechDetector {
   // loudness: the RMS of the latest audio samples (0 is silence, 1 is full volume).
   // ms: how much time has passed since the last call.
   feed(loudness, ms) {
+    if (this.warmedMs < this.warmupMs) {  // still learning the room: follow it closely, detect nothing
+      this.warmedMs += ms;
+      this.noise = Math.max(this.noise, 0.8 * this.noise + 0.2 * loudness);
+      return "none";
+    }
     // Learn how loud the room is. A quieter moment pulls the level down fast. A louder one
     // pulls it up very slowly, so a fan is learned in some seconds but a sentence is not.
     if (loudness < this.noise) this.noise = 0.7 * this.noise + 0.3 * loudness;

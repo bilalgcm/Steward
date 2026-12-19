@@ -41,12 +41,14 @@ steward/
   speech.py        text to speech with an Azure neural voice
   web/index.html   the voice page: speech to text, text to speech
   web/vad.js       notices when you start and stop talking
+  web/graph.js     the vault as a living graph behind the voice page
   evaluate.py      runs the evaluation and scores it
   evaluate_checker.py  tests the checker with answers that are wrong on purpose
   instructions.md  the system prompt
 demo_vault/        fake notes the agent works on
 evals/             the evaluation cases and the newest results
 tests/             tests the tools have to pass
+mac/Steward.app    one-click start on a Mac: server in the background, page in its own window
 ```
 
 ## Setup
@@ -100,6 +102,14 @@ Spoken answers are optional. Put `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` fr
 The speech model runs in the browser, so your voice stays on the machine. Only the text goes to the agent, and the answer text goes to Azure Speech if spoken answers are on. The server only accepts calls from this machine and from its own page.
 
 Add `--no-checker` for faster answers.
+
+### Open it from the Dock (Mac)
+
+`mac/Steward.app` starts Steward with one click. Drag it from Finder to the Dock and leave the app itself in the repo, because it finds the code next to it. A click starts the server in the background if it is not running yet, and opens the page in its own Chrome window, without tabs or an address bar. **Turn off Steward** at the bottom of the page stops the server; otherwise it stops when the Mac restarts. The server's output goes to `mac/Steward.log`.
+
+Behind the page, the vault is drawn as a graph of notes and links, like Obsidian's graph view. The notes Steward used for an answer light up for a few seconds. Hidden folders are left out of it.
+
+Nothing listens until you open the window and start talking. There is no wake word.
 
 ## Run the evaluation
 

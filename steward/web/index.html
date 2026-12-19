@@ -5,13 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Steward</title>
 <style>
-  :root { color-scheme: light dark; --line: #8884; --accent: #2f6fed; }
+  :root { color-scheme: light dark; --line: #8884; --accent: #2f6fed; --bg: #f6f7fb; --card: #ffffffd0; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f1117; --card: #1a1d27d0; } }
+  html { background: var(--bg); }
+  #graph { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
   body { font: 16px/1.5 system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 24px 16px 48px; }
   h1 { font-size: 22px; margin: 0 0 4px; }
   #status { color: #888; font-size: 14px; min-height: 1.5em; }
   #log { margin: 16px 0; display: flex; flex-direction: column; gap: 10px; }
   .msg { padding: 10px 14px; border-radius: 12px; max-width: 85%; white-space: pre-wrap; }
   .you { align-self: flex-end; background: var(--accent); color: white; }
+  .steward, .error, .warning, #approval, #text, select, :where(button) { background: var(--card); backdrop-filter: blur(6px); }
   .steward { align-self: flex-start; border: 1px solid var(--line); }
   .error { align-self: flex-start; border: 1px solid #c33; color: #c33; }
   .warning { align-self: flex-start; border: 1px dashed #b80; color: #b80; font-size: 14px; }
@@ -24,10 +28,12 @@
   #conversation.on, #talk.recording { background: #c33; color: white; border: none; }
   #text { flex: 1; min-width: 180px; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); }
   .settings { margin-top: 14px; font-size: 14px; color: #888; display: flex; gap: 16px; flex-wrap: wrap; }
+  button.link { padding: 0; border: none; background: none; color: inherit; font-size: 14px; text-decoration: underline; margin-left: auto; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
+<canvas id="graph"></canvas>
 <h1>Steward</h1>
 <div id="status">Starting...</div>
 
@@ -57,12 +63,14 @@
     </select>
   </label>
   <label id="speakLabel"><input type="checkbox" id="speak"> Read answers aloud</label>
+  <button id="off" class="link">Turn off Steward</button>
 </div>
 
 <script type="module">
 // The speech model runs here in the browser, with Transformers.js.
 import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4";
 import { SpeechDetector } from "/vad.js";
+import { VaultGraph } from "/graph.js";
 
 const TOKEN = "__TOKEN__";                         // filled in by server.py
 const NEURAL_VOICE = "__NEURAL_VOICE__" === "yes"; // filled in by server.py: is the Azure voice set up?
@@ -70,7 +78,8 @@ const SPEECH_MODEL = "bilalgcm/nb-whisper-small-onnx";
 const SAMPLE_RATE = 16000;                         // what Whisper expects
 
 const $ = (id) => document.getElementById(id);
-const status = (text) => { $("status").textContent = text; };
+let turnedOff = false;      // set by the "Turn off Steward" button
+const status = (text) => { if (!turnedOff) $("status").textContent = text; };
 
 let transcriber = null;     // the speech-to-text model, once it is loaded
 let recorder = null;        // set while we are recording
@@ -89,16 +98,35 @@ async function transcribe(audio) {
   return result.text.trim();
 }
 
+// The decoder writes the text one word piece at a time, which is the slow part. A smaller
+// (quantized) decoder is much faster and nearly as accurate, so we try that first and fall back
+// to the full model when the model repo does not have the smaller files.
+const SPEECH_SETUPS = [
+  { name: "decoder q4", dtype: { encoder_model: "fp32", decoder_model_merged: "q4" } },
+  { name: "decoder q8", dtype: { encoder_model: "fp32", decoder_model_merged: "q8" } },
+  { name: "fp32", dtype: "fp32" },
+];
+let speechSetup = "";       // which device and setup loaded, written to the log with each question
+
 async function loadSpeechModel() {
   const device = navigator.gpu ? "webgpu" : "wasm";
   status(`Loading the speech model (${device}). The first time takes a while...`);
   try {
-    transcriber = await pipeline("automatic-speech-recognition", SPEECH_MODEL, {
-      device, dtype: "fp32",
-      progress_callback: (p) => {
-        if (p.status === "progress" && p.total) status(`Loading the speech model: ${Math.round(100 * p.loaded / p.total)}%`);
-      },
-    });
+    for (const setup of SPEECH_SETUPS) {
+      try {
+        transcriber = await pipeline("automatic-speech-recognition", SPEECH_MODEL, {
+          device, dtype: setup.dtype,
+          progress_callback: (p) => {
+            if (p.status === "progress" && p.total) status(`Loading the speech model: ${Math.round(100 * p.loaded / p.total)}%`);
+          },
+        });
+        speechSetup = `${device}, ${setup.name}`;
+        break;
+      } catch (error) {
+        if (setup === SPEECH_SETUPS.at(-1)) throw error;
+        console.log(`Speech model setup "${setup.name}" is not available, trying the next one.`, error);
+      }
+    }
     $("talk").disabled = false;
     $("conversation").disabled = false;
     status("Ready. Press Start conversation and just talk, or type.");
@@ -109,10 +137,13 @@ async function loadSpeechModel() {
 }
 
 // Decode a recording, resample it to 16 kHz mono (what the model takes) and turn it into text.
+let lastAudioSeconds = 0;   // how long the last recording was, for the log
+
 async function recordingToText(chunks) {
   const context = new AudioContext({ sampleRate: SAMPLE_RATE });
   const decoded = await context.decodeAudioData(await new Blob(chunks).arrayBuffer());
   await context.close();
+  lastAudioSeconds = decoded.duration;
   return transcribe(decoded.getChannelData(0));
 }
 
@@ -161,7 +192,7 @@ async function startConversation() {
   analyser.fftSize = 2048;
   context.createMediaStreamSource(stream).connect(analyser);
   conversation = { stream, context, analyser, samples: new Float32Array(analyser.fftSize),
-                   detector: new SpeechDetector(), timer: null, recorder: null, chunks: [], silentMs: 0 };
+                   detector: new SpeechDetector({ endMs: 1000, warmupMs: 800 }), timer: null, recorder: null, chunks: [], silentMs: 0 };
   $("conversation").classList.add("on");
   $("conversation").textContent = "Stop conversation";
   $("talk").disabled = true;
@@ -232,6 +263,8 @@ function listen(c) {
       startTake(c);
       status("Listening. Just talk.");
     }
+    // A question needs more speech than a quick "ja" or "nei", so a short noise is not taken for one.
+    c.detector.minSpeechMs = waitingForApproval ? 300 : 600;
     const event = c.detector.feed(loudness(c), now - last);
     c.silentMs = c.detector.speaking || c.detector.loudMs ? 0 : c.silentMs + (now - last);
     last = now;
@@ -252,12 +285,24 @@ function listen(c) {
   }, 50);
 }
 
+// What the speech model tends to "hear" in silence or noise. It learned these from subtitles.
+const MADE_UP = [/^hva er det\??$/, /teksting/, /undertekst/, /takk for at du (så|ser|lyttet)/, /takk for (meg|nå)/,
+                 /abonner/, /^takk\.?$/, /^(musikk|applaus)$/, /thanks for watching/, /subtitles/];
+
 async function takeTurn(chunks) {
   try {
     status("Turning speech into text...");
+    const started = performance.now();
     const text = await recordingToText(chunks);
+    const speechMs = Math.round(performance.now() - started);
     if (text.replace(/[^\p{L}\p{N}]/gu, "").length < 2) return;  // nothing but a noise
-    await heard(text);  // comes back when Steward has finished talking
+    const plain = text.toLowerCase().replace(/[^\p{L}\p{N}? ]/gu, "").trim();
+    if (!waitingForApproval && MADE_UP.some((pattern) => pattern.test(plain))) {
+      console.log(`Ignored what the speech model made up: "${text}"`);
+      status("Listening. Just talk.");
+      return;
+    }
+    await heard(text, speechMs);  // comes back when Steward has finished talking
   } catch (error) {
     console.error(error);
     status("Could not turn that into text. Details are in the browser console.");
@@ -265,7 +310,7 @@ async function takeTurn(chunks) {
 }
 
 // What was said is either an answer to "apply this change?" or a new question.
-async function heard(text) {
+async function heard(text, speechMs) {
   if (waitingForApproval) {
     const word = text.toLowerCase().replace(/[^a-zæøå ]/g, "").trim().split(" ")[0];
     if (["ja", "jepp", "jada", "yes", "yep", "ok"].includes(word)) return decide(true);
@@ -273,7 +318,7 @@ async function heard(text) {
     status(`I heard "${text}". Say "ja" or "nei", or use the buttons.`);
     return;
   }
-  await ask(text);
+  await ask(text, speechMs);
 }
 
 // ---------- text to speech ----------
@@ -347,6 +392,7 @@ function handle(reply) {
   } else if (reply.type === "answer") {
     show("steward", reply.text);
     // The checker's doubt is shown but never read aloud.
+    graph.highlight(reply.notes || []);
     if (reply.warning) show("warning", `The checker could not confirm this answer: ${reply.warning}`);
     status("Ready.");
     return say(reply.text);
@@ -358,7 +404,7 @@ function handle(reply) {
 }
 
 async function send(path, body) {
-  if (busy) return;
+  if (busy || turnedOff) return;
   busy = true;
   status("Steward is working...");
   let reply;
@@ -366,15 +412,15 @@ async function send(path, body) {
     reply = await post(path, body);
   } catch (error) {
     console.error(error);
-    reply = { type: "error", text: "Could not reach the server. Is python -m steward.server still running?" };
+    reply = { type: "error", text: "Could not reach Steward. Open it again from the Dock, or run python -m steward.server." };
   }
   busy = false;
   await handle(reply);  // wait until the answer has been read aloud
 }
 
-async function ask(question) {
+async function ask(question, speechMs) {
   show("you", question);
-  await send("/ask", { question });
+  await send("/ask", { question, speech_ms: speechMs, speech_setup: `${speechSetup}, ${lastAudioSeconds.toFixed(1)} s of audio` });
 }
 
 async function decide(yes) {
@@ -393,6 +439,15 @@ $("conversation").onclick = () => (conversation ? stopConversation() : startConv
   console.error(error);
   status("No access to the microphone. Allow it in the browser and try again.");
 }));
+$("off").onclick = async () => {
+  if (conversation) stopConversation();
+  stopSpeaking();
+  status("Steward is off. You can close this window.");
+  turnedOff = true;           // from here on nothing is sent, so a recording that stops is not asked
+  if (recorder) recorder.stop();
+  try { await post("/quit", {}); } catch (error) { console.error(error); }
+  for (const element of document.querySelectorAll("button, input, select")) element.disabled = true;
+};
 $("yes").onclick = () => decide(true);
 $("no").onclick = () => decide(false);
 $("text").onkeydown = (event) => {
@@ -408,6 +463,11 @@ if (NEURAL_VOICE) {
   $("speak").disabled = true;
   $("speakLabel").append(" (needs the Azure voice, see the README)");
 }
+// The vault as a graph behind the page. It glows a little while Steward listens, thinks or speaks.
+const graph = new VaultGraph($("graph"));
+graph.setMood(() => (busy ? "thinking" : talking ? "speaking" : conversation || recorder ? "listening" : "idle"));
+post("/graph", {}).then((data) => graph.load(data)).catch((error) => console.error(error));
+
 loadSpeechModel();
 </script>
 </body>

@@ -72,3 +72,11 @@ test("it can be used again after an utterance", () => {
     assert.deepEqual(run(detector, QUIET, 2000), ["end"]);
   }
 });
+
+test("during the warm-up it only learns the room", () => {
+  const detector = new SpeechDetector({ warmupMs: 800 });
+  const hum = 0.03;  // a noisy room, loud enough to pass for speech without the warm-up
+  assert.deepEqual(run(detector, hum, 800), []);
+  assert.deepEqual(run(detector, hum, 2000), []);          // the room alone is not speech
+  assert.deepEqual(run(detector, 0.3, 1000), ["start"]);   // a voice still is
+});

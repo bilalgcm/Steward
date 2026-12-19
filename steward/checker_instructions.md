@@ -17,6 +17,7 @@ These are fine:
 - Numbers worked out from numbers in the evidence, if the arithmetic is right.
 - Saying that the notes do not hold the answer, when the evidence does not hold it.
 - Greetings, the maker saying what it is, and offers to help further.
+- Advice, opinions and judgements, such as what the user should focus on or who seems most interesting. They are the maker's own view and need no note that says them. Only the facts they rest on must be in the evidence.
 - Wording, tone and length. You check facts, not style.
 
 When you are not sure, say ok.
